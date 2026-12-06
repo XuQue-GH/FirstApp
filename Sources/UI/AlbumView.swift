@@ -1,6 +1,8 @@
 import SwiftUI
 import PhotosUI
 import UIKit
+import UniformTypeIdentifiers
+import CoreTransferable
 
 // MARK: - 底部两个标签
 
@@ -291,6 +293,9 @@ struct AlbumDetailView: View {
     @State private var showCamera = false
     @State private var showMove = false
     @State private var confirmDelete = false
+    @State private var importFailures: [PhotosPickerItem] = []
+    @State private var importNotice: String?
+    @State private var dupSkipped = 0
 
     private let columns = [
         GridItem(.flexible(), spacing: 3),
@@ -398,7 +403,8 @@ struct AlbumDetailView: View {
                 }
             }
             ToolbarItem(placement: .navigationBarTrailing) {
-                PhotosPicker(selection: $pickerItems, maxSelectionCount: 0, matching: .images) {
+                PhotosPicker(selection: $pickerItems, maxSelectionCount: 0,
+                                matching: .any(of: [.images, .videos])) {
                     Image(systemName: "plus")
                         .font(.system(size: 20))
                 }
@@ -428,6 +434,19 @@ struct AlbumDetailView: View {
                 selected.removeAll()
                 selecting = false
             }
+        }
+        .alert("导入结果", isPresented: Binding(
+            get: { importNotice != nil },
+            set: { if !$0 { importNotice = nil } }
+        )) {
+            if !importFailures.isEmpty {
+                Button("重试失败的") {
+                    Task { await retryFailed() }
+                }
+            }
+            Button("好", role: .cancel) { importNotice = nil }
+        } message: {
+            Text(importNotice ?? "")
         }
         .confirmationDialog("删除选中的 \(selected.count) 张？", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("删除", role: .destructive) {
@@ -494,18 +513,68 @@ struct AlbumDetailView: View {
     @MainActor
     private func importPhotos(_ items: [PhotosPickerItem]) async {
         importing = true
-        var failed = 0
+        dupSkipped = 0
+        var failed: [PhotosPickerItem] = []
+        var imported = 0
+
+        if Vault.freeDiskBytes < 300 * 1024 * 1024 {
+            importing = false
+            importNotice = "手机剩余空间不足 300MB，先清理再导入。"
+            return
+        }
+
         for (idx, item) in items.enumerated() {
             progressText = "正在导入 \(idx + 1)/\(items.count)"
-            if let data = try? await item.loadTransferable(type: Data.self) {
-                if vault.addPhoto(data: data, albumId: albumId) == nil { failed += 1 }
+            let isVideo = item.supportedContentTypes.contains { $0.conforms(to: .movie) }
+            if isVideo {
+                guard let movie = try? await item.loadTransferable(type: PickedMovie.self) else {
+                    failed.append(item)
+                    continue
+                }
+                defer { try? FileManager.default.removeItem(at: movie.url) }
+                switch await vault.addVideo(fileURL: movie.url, albumId: albumId) {
+                case .added:
+                    imported += 1
+                case .duplicate:
+                    dupSkipped += 1
+                case .failed:
+                    failed.append(item)
+                }
             } else {
-                failed += 1
+                guard let data = try? await item.loadTransferable(type: Data.self) else {
+                    failed.append(item)
+                    continue
+                }
+                if vault.knownHashes.contains(Vault.sha256(data)) {
+                    dupSkipped += 1
+                    continue
+                }
+                if vault.addPhoto(data: data, albumId: albumId) != nil {
+                    imported += 1
+                } else {
+                    failed.append(item)
+                }
             }
         }
+
         progressText = ""
         importing = false
-        if failed > 0 { progressText = "\(failed) 张未能导入" }
+        importFailures = failed
+
+        var parts: [String] = []
+        if imported > 0 { parts.append("导入 \(imported) 个") }
+        if dupSkipped > 0 { parts.append("跳过重复 \(dupSkipped) 个") }
+        if !failed.isEmpty { parts.append("失败 \(failed.count) 个") }
+        importNotice = parts.isEmpty ? "没有可导入的内容" : parts.joined(separator: "，")
+        if imported > 0 { Haptics.success() } else if !failed.isEmpty { Haptics.error() }
+    }
+
+    @MainActor
+    private func retryFailed() async {
+        guard !importFailures.isEmpty else { return }
+        let again = importFailures
+        importFailures = []
+        await importPhotos(again)
     }
 }
 
@@ -639,11 +708,46 @@ struct ThumbCell: View {
         }
         .aspectRatio(1, contentMode: .fit)
         .clipped()
+        .overlay(alignment: .bottomLeading) {
+            if item.kind == "video" {
+                HStack(spacing: 3) {
+                    Image(systemName: "play.fill").font(.system(size: 9))
+                    if let d = item.duration, d > 0 {
+                        Text(Vault.durationText(d)).font(.system(size: 10, weight: .medium))
+                    }
+                }
+                .foregroundColor(.white)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 2)
+                .background(Capsule().fill(Color.black.opacity(0.55)))
+                .padding(5)
+            }
+        }
         .contentShape(Rectangle())
         .task(id: item.id) {
             if image == nil {
                 image = await ThumbCache.shared.thumb(vault: vault, item: item)
             }
+        }
+    }
+}
+
+
+// MARK: - 视频取件
+
+struct PickedMovie: Transferable {
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(contentType: .movie) { movie in
+            SentTransferredFile(movie.url)
+        } importing: { received in
+            let ext = received.file.pathExtension.isEmpty ? "mov" : received.file.pathExtension
+            let copy = FileManager.default.temporaryDirectory
+                .appendingPathComponent("import-\(UUID().uuidString).\(ext)")
+            try? FileManager.default.removeItem(at: copy)
+            try FileManager.default.copyItem(at: received.file, to: copy)
+            return PickedMovie(url: copy)
         }
     }
 }

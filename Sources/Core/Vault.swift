@@ -2,6 +2,7 @@ import Foundation
 import UIKit
 import ImageIO
 import CryptoKit
+import AVFoundation
 
 struct Album: Codable, Identifiable, Equatable {
     var id: String
@@ -17,6 +18,8 @@ struct VaultItem: Codable, Identifiable, Equatable {
     var createdAt: Date
     var bytes: Int
     var trashedAt: Date?
+    var hash: String?       // 明文 SHA-256，用于导入去重
+    var duration: Double?   // 视频时长
 }
 
 struct VaultManifest: Codable {
@@ -218,10 +221,61 @@ final class Vault: ObservableObject {
         }
         let target = albumId ?? Vault.defaultAlbumId
         let item = VaultItem(id: id, albumId: target, kind: "photo",
-                             createdAt: Date(), bytes: data.count, trashedAt: nil)
+                             createdAt: Date(), bytes: data.count, trashedAt: nil,
+                             hash: Vault.sha256(data), duration: nil)
         items.insert(item, at: 0)
         persist()
         return item
+    }
+
+    enum ImportOutcome {
+        case added(VaultItem)
+        case duplicate
+        case failed
+    }
+
+    /// 视频：先整段加密再落盘，明文只在临时目录里待一会儿
+    func addVideo(fileURL source: URL, albumId: String? = nil) async -> ImportOutcome {
+        let key = self.key
+        let known = knownHashes
+        let probeId = UUID().uuidString
+        let dest = fileURL(probeId)
+        let thumbDest = thumbURL(probeId)
+
+        let result: (Int, String, Double)? = await Task.detached(priority: .userInitiated) { () -> (Int, String, Double)? in
+            guard let data = try? Data(contentsOf: source), !data.isEmpty else { return nil }
+            let hash = Vault.sha256(data)
+            if known.contains(hash) { return (0, hash, 0) }
+            let cipher = VaultCrypto.encrypt(data, key: key)
+            guard !cipher.isEmpty else { return nil }
+            do {
+                try cipher.write(to: dest, options: [.atomic, .completeFileProtection])
+            } catch {
+                return nil
+            }
+            if let poster = Vault.makeVideoPoster(url: source) {
+                let tCipher = VaultCrypto.encrypt(poster, key: key)
+                try? tCipher.write(to: thumbDest, options: [.atomic, .completeFileProtection])
+            }
+            let seconds = CMTimeGetSeconds(AVURLAsset(url: source).duration)
+            return (data.count, hash, seconds.isFinite ? seconds : 0)
+        }.value
+
+        guard let (size, hash, seconds) = result else { return .failed }
+        guard size > 0 else { return .duplicate }
+
+        let target = albumId ?? Vault.defaultAlbumId
+        let item = VaultItem(id: probeId, albumId: target, kind: "video",
+                             createdAt: Date(), bytes: size, trashedAt: nil,
+                             hash: hash, duration: seconds > 0 ? seconds : nil)
+        items.insert(item, at: 0)
+        persist()
+        return .added(item)
+    }
+
+    /// 已存在的明文哈希，用于「内容相同就跳过」
+    var knownHashes: Set<String> {
+        Set(items.compactMap { $0.hash })
     }
 
     func move(_ list: [VaultItem], to albumId: String) {
@@ -321,6 +375,64 @@ final class Vault: ObservableObject {
     }
 
     // MARK: 缩略图
+
+    // MARK: 视频临时明文
+
+    static var playbackDir: URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("play", isDirectory: true)
+    }
+
+    /// 明文只落在临时目录，退出播放或上锁就删掉
+    func makeTempPlaintext(for item: VaultItem, ext: String) -> URL? {
+        guard let cipher = try? Data(contentsOf: fileURL(item.id)),
+              let plain = VaultCrypto.decrypt(cipher, key: key) else { return nil }
+        let fm = FileManager.default
+        try? fm.createDirectory(at: Vault.playbackDir, withIntermediateDirectories: true)
+        let url = Vault.playbackDir.appendingPathComponent("\(item.id).\(ext)")
+        do {
+            try plain.write(to: url, options: [.atomic, .completeFileProtection])
+            return url
+        } catch {
+            return nil
+        }
+    }
+
+    static func clearTempPlayback() {
+        try? FileManager.default.removeItem(at: playbackDir)
+    }
+
+    static func durationText(_ seconds: Double) -> String {
+        let total = Int(seconds.rounded())
+        let m = total / 60
+        let sec = total % 60
+        if m >= 60 {
+            return String(format: "%d:%02d:%02d", m / 60, m % 60, sec)
+        }
+        return String(format: "%d:%02d", m, sec)
+    }
+
+    static func sha256(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func makeVideoPoster(url: URL) -> Data? {
+        let asset = AVURLAsset(url: url)
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 720, height: 720)
+        generator.requestedTimeToleranceBefore = CMTime(seconds: 0.5, preferredTimescale: 600)
+        generator.requestedTimeToleranceAfter = CMTime(seconds: 0.5, preferredTimescale: 600)
+        let time = CMTime(seconds: 0.3, preferredTimescale: 600)
+        guard let cg = try? generator.copyCGImage(at: time, actualTime: nil) else { return nil }
+        return UIImage(cgImage: cg).jpegData(compressionQuality: 0.8)
+    }
+
+    /// 剩余可写空间
+    static var freeDiskBytes: Int64 {
+        let url = URL(fileURLWithPath: NSHomeDirectory())
+        let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        return values?.volumeAvailableCapacityForImportantUsage ?? 0
+    }
 
     static func makeThumb(_ data: Data, maxSide: CGFloat) -> Data? {
         guard let img = UIImage(data: data) else { return nil }

@@ -27,14 +27,25 @@ struct PhotoViewer: View {
         _index = State(initialValue: startIndex)
     }
 
+    private var currentKind: String {
+        guard index < items.count else { return "photo" }
+        return items[index].kind
+    }
+
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
 
             TabView(selection: $index) {
                 ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
-                    PhotoPage(vault: vault, item: item)
-                        .tag(idx)
+                    Group {
+                        if item.kind == "video" {
+                            VideoPage(vault: vault, item: item)
+                        } else {
+                            PhotoPage(vault: vault, item: item)
+                        }
+                    }
+                    .tag(idx)
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
@@ -77,7 +88,11 @@ struct PhotoViewer: View {
             }
         }
         .preferredColorScheme(.dark)
-        .confirmationDialog("删除这张照片？", isPresented: $showDeleteConfirm, titleVisibility: .visible) {
+        .onDisappear {
+            Vault.clearTempPlayback()
+        }
+        .confirmationDialog(currentKind == "video" ? "删除这段视频？" : "删除这张照片？",
+                            isPresented: $showDeleteConfirm, titleVisibility: .visible) {
             Button("删除", role: .destructive) {
                 guard index < items.count else { return }
                 onDelete(items[index])
@@ -90,6 +105,8 @@ struct PhotoViewer: View {
     }
 }
 
+// MARK: - 单张照片（可双指缩放）
+
 struct PhotoPage: View {
     let vault: Vault
     let item: VaultItem
@@ -99,9 +116,8 @@ struct PhotoPage: View {
         ZStack {
             Color.black
             if let image {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFit()
+                ZoomableImage(image: image)
+                    .id(item.id)
             } else {
                 ProgressView().tint(.white)
             }
@@ -111,6 +127,119 @@ struct PhotoPage: View {
                 vault.displayImage(for: item)
             }.value
             image = loaded
+        }
+    }
+}
+
+/// 双指缩放 + 双击放大；1 倍时把手势让给翻页
+struct ZoomableImage: View {
+    let image: UIImage
+
+    @State private var scale: CGFloat = 1
+    @State private var baseScale: CGFloat = 1
+    @State private var offset: CGSize = .zero
+    @State private var baseOffset: CGSize = .zero
+
+    private var zoomed: Bool { scale > 1.01 }
+
+    var body: some View {
+        let picture = Image(uiImage: image)
+            .resizable()
+            .scaledToFit()
+            .scaleEffect(scale)
+            .offset(offset)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(magnification)
+            .onTapGesture(count: 2) { toggleZoom() }
+
+        if zoomed {
+            picture.highPriorityGesture(pan)
+        } else {
+            picture
+        }
+    }
+
+    private var magnification: some Gesture {
+        MagnificationGesture()
+            .onChanged { value in
+                scale = min(max(baseScale * value, 1), 5)
+            }
+            .onEnded { _ in
+                baseScale = scale
+                if !zoomed { reset() }
+            }
+    }
+
+    private var pan: some Gesture {
+        DragGesture()
+            .onChanged { value in
+                offset = CGSize(width: baseOffset.width + value.translation.width,
+                                height: baseOffset.height + value.translation.height)
+            }
+            .onEnded { _ in
+                baseOffset = offset
+            }
+    }
+
+    private func toggleZoom() {
+        withAnimation(.easeInOut(duration: 0.2)) {
+            if zoomed {
+                reset()
+            } else {
+                scale = 2.5
+                baseScale = 2.5
+            }
+        }
+        Haptics.tap()
+    }
+
+    private func reset() {
+        scale = 1
+        baseScale = 1
+        offset = .zero
+        baseOffset = .zero
+    }
+}
+
+// MARK: - 单个视频
+
+struct VideoPage: View {
+    let vault: Vault
+    let item: VaultItem
+
+    @State private var player: AVPlayer?
+    @State private var failed = false
+
+    var body: some View {
+        ZStack {
+            Color.black
+            if let player {
+                VideoPlayer(player: player)
+            } else if failed {
+                Text("视频读取失败")
+                    .font(.system(size: 14))
+                    .foregroundColor(.white.opacity(0.7))
+            } else {
+                ProgressView().tint(.white)
+            }
+        }
+        .task(id: item.id) {
+            let url = await Task.detached(priority: .userInitiated) { () -> URL? in
+                vault.makeTempPlaintext(for: item, ext: "mov")
+            }.value
+            guard let url else {
+                failed = true
+                return
+            }
+            let made = AVPlayer(url: url)
+            player = made
+            made.play()
+        }
+        .onDisappear {
+            player?.pause()
+            player = nil
+            Vault.clearTempPlayback()
         }
     }
 }

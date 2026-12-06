@@ -42,6 +42,7 @@ struct AlbumListView: View {
     @State private var prompt: AlbumPrompt?
     @State private var promptText = ""
     @State private var showBackup = false
+    @State private var coverAlbum: Album?
 
     private let columns = [
         GridItem(.flexible(), spacing: 12),
@@ -82,6 +83,11 @@ struct AlbumListView: View {
                                 }
                                 .buttonStyle(PressScaleStyle(scale: 0.98, dim: 0, corner: 14))
                                 .contextMenu {
+                                    Button {
+                                        coverAlbum = album
+                                    } label: {
+                                        Label("改封面", systemImage: "rectangle.on.rectangle")
+                                    }
                                     Button {
                                         promptText = album.name
                                         prompt = .rename(album)
@@ -156,6 +162,9 @@ struct AlbumListView: View {
             }
             .sheet(isPresented: $showTrash) {
                 TrashView(vault: vault)
+            }
+            .sheet(item: $coverAlbum) { album in
+                CoverPickerSheet(vault: vault, album: album)
             }
             .sheet(isPresented: $showIntruders) {
                 IntruderGridView()
@@ -304,8 +313,12 @@ struct AlbumCard: View {
                 .font(.system(size: 12))
                 .foregroundColor(.secondary)
         }
-        .task(id: album.coverItemId ?? "auto-\(count)") {
+        .task(id: album.customCover ?? album.coverItemId ?? "auto-\(count)") {
             cover = nil
+            if album.customCover != nil {
+                cover = await ThumbCache.shared.customCover(vault: vault, album: album)
+                return
+            }
             guard let item = vault.coverItem(for: album) else { return }
             cover = await ThumbCache.shared.thumb(vault: vault, item: item)
         }
@@ -799,6 +812,174 @@ struct TrashView: View {
             } message: {
                 Text("清空后无法恢复。")
             }
+        }
+    }
+}
+
+// MARK: - 改封面
+
+struct CoverPickerSheet: View {
+    @ObservedObject var vault: Vault
+    let album: Album
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var photoItem: PhotosPickerItem?
+    @State private var showFileImporter = false
+    @State private var errorText: String?
+    @State private var busy = false
+
+    private var photos: [VaultItem] { vault.items(in: album.id) }
+
+    private let columns = [
+        GridItem(.flexible(), spacing: 3),
+        GridItem(.flexible(), spacing: 3),
+        GridItem(.flexible(), spacing: 3)
+    ]
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack(spacing: 12) {
+                        PhotosPicker(selection: $photoItem, matching: .images) {
+                            sourceLabel("从照片选", icon: "photo.on.rectangle")
+                        }
+                        Button {
+                            showFileImporter = true
+                        } label: {
+                            sourceLabel("从文件选", icon: "folder")
+                        }
+                    }
+                    .padding(.horizontal, 16)
+
+                    if photos.isEmpty {
+                        Text("这个相册还是空的，先用上面两个按钮挑一张当封面。")
+                            .font(.system(size: 13))
+                            .foregroundColor(.secondary)
+                            .padding(.horizontal, 16)
+                    } else {
+                        Text("或从相册里挑一张")
+                            .font(.system(size: 13))
+                            .foregroundColor(.secondary)
+                            .padding(.horizontal, 16)
+
+                        LazyVGrid(columns: columns, spacing: 3) {
+                            ForEach(photos) { item in
+                                Button {
+                                    vault.setCover(item, for: album)
+                                    Haptics.success()
+                                    dismiss()
+                                } label: {
+                                    ThumbCell(vault: vault, item: item)
+                                        .overlay(alignment: .topTrailing) {
+                                            if album.customCover == nil && album.coverItemId == item.id {
+                                                Image(systemName: "checkmark.circle.fill")
+                                                    .font(.system(size: 18))
+                                                    .foregroundColor(Theme.blue)
+                                                    .padding(5)
+                                            }
+                                        }
+                                }
+                                .buttonStyle(PressScaleStyle(scale: 0.96, dim: 0.16, corner: 4))
+                            }
+                        }
+                        .padding(.horizontal, 3)
+                    }
+
+                    Button(role: .destructive) {
+                        vault.clearCover(album)
+                        Haptics.tap()
+                        dismiss()
+                    } label: {
+                        Text("恢复默认封面")
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 44)
+                            .background(RoundedRectangle(cornerRadius: 10).fill(Color(.secondarySystemBackground)))
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 6)
+                }
+                .padding(.vertical, 16)
+            }
+            .navigationTitle("改封面")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+            .overlay {
+                if busy {
+                    ZStack {
+                        Color.black.opacity(0.12).ignoresSafeArea()
+                        ProgressView()
+                            .padding(20)
+                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                    }
+                }
+            }
+            .onChange(of: photoItem) { item in
+                guard let item else { return }
+                Task { await loadPhoto(item) }
+            }
+            .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.image]) { result in
+                if case .success(let url) = result { loadFile(url) }
+            }
+            .alert("换封面失败", isPresented: Binding(
+                get: { errorText != nil },
+                set: { if !$0 { errorText = nil } }
+            )) {
+                Button("好", role: .cancel) { errorText = nil }
+            } message: {
+                Text(errorText ?? "")
+            }
+        }
+    }
+
+    private func sourceLabel(_ title: String, icon: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: icon)
+            Text(title)
+        }
+        .font(.system(size: 15))
+        .foregroundColor(.primary)
+        .frame(maxWidth: .infinity)
+        .frame(height: 44)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color(.secondarySystemBackground)))
+    }
+
+    private func loadPhoto(_ item: PhotosPickerItem) async {
+        busy = true
+        defer {
+            busy = false
+            photoItem = nil
+        }
+        guard let data = try? await item.loadTransferable(type: Data.self),
+              let image = UIImage(data: data) else {
+            errorText = "这张图片读不出来，换一张试试"
+            return
+        }
+        apply(image)
+    }
+
+    private func loadFile(_ url: URL) {
+        busy = true
+        defer { busy = false }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url), let image = UIImage(data: data) else {
+            errorText = "这个文件不是图片，或者读不出来"
+            return
+        }
+        apply(image)
+    }
+
+    private func apply(_ image: UIImage) {
+        if vault.setCustomCover(image, for: album) {
+            Haptics.success()
+            dismiss()
+        } else {
+            errorText = "保存失败，可能是空间不够"
         }
     }
 }

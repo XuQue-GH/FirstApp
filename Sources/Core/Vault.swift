@@ -9,6 +9,8 @@ struct Album: Codable, Identifiable, Equatable {
     var name: String
     var createdAt: Date
     var coverItemId: String?
+    /// 自定义封面的文件名（存在 Covers 目录里，加密）
+    var customCover: String?
 }
 
 struct VaultItem: Codable, Identifiable, Equatable {
@@ -190,13 +192,71 @@ final class Vault: ObservableObject {
     func setCover(_ item: VaultItem, for album: Album) {
         guard let idx = albums.firstIndex(where: { $0.id == album.id }) else { return }
         albums[idx].coverItemId = item.id
+        albums[idx].customCover = nil
+        removeCustomCoverFile(album.id)
         persist()
+        ThumbCache.shared.evict("cover-\(album.id)")
     }
 
     func clearCover(_ album: Album) {
         guard let idx = albums.firstIndex(where: { $0.id == album.id }) else { return }
         albums[idx].coverItemId = nil
+        albums[idx].customCover = nil
+        removeCustomCoverFile(album.id)
         persist()
+        ThumbCache.shared.evict("cover-\(album.id)")
+    }
+
+    // MARK: 自定义封面
+
+    private var coversDir: URL { root.appendingPathComponent("Covers", isDirectory: true) }
+
+    private func removeCustomCoverFile(_ albumId: String) {
+        try? FileManager.default.removeItem(at: coversDir.appendingPathComponent("\(albumId).cover"))
+    }
+
+    /// 存一张自定义封面：缩到 1200 以内，AES-GCM 加密后放 Covers 目录
+    @discardableResult
+    func setCustomCover(_ image: UIImage, for album: Album) -> Bool {
+        guard let idx = albums.firstIndex(where: { $0.id == album.id }) else { return false }
+        guard let jpeg = Vault.coverJPEG(image) else { return false }
+        let sealed = VaultCrypto.encrypt(jpeg, key: key)
+        guard !sealed.isEmpty else { return false }
+        let fm = FileManager.default
+        try? fm.createDirectory(at: coversDir, withIntermediateDirectories: true)
+        try? fm.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: coversDir.path)
+        let url = coversDir.appendingPathComponent("\(album.id).cover")
+        do {
+            try sealed.write(to: url, options: .atomic)
+        } catch {
+            return false
+        }
+        albums[idx].customCover = "\(album.id).cover"
+        albums[idx].coverItemId = nil
+        persist()
+        ThumbCache.shared.evict("cover-\(album.id)")
+        return true
+    }
+
+    func customCoverImage(for album: Album) -> UIImage? {
+        guard album.customCover != nil else { return nil }
+        let url = coversDir.appendingPathComponent("\(album.id).cover")
+        guard let sealed = try? Data(contentsOf: url),
+              let plain = VaultCrypto.decrypt(sealed, key: key) else { return nil }
+        return UIImage(data: plain)
+    }
+
+    private static func coverJPEG(_ image: UIImage, maxSide: CGFloat = 1200) -> Data? {
+        let w = image.size.width, h = image.size.height
+        guard w > 0, h > 0 else { return nil }
+        let k = min(1, maxSide / max(w, h))
+        let target = CGSize(width: max(1, floor(w * k)), height: max(1, floor(h * k)))
+        let fmt = UIGraphicsImageRendererFormat.default()
+        fmt.scale = 1
+        fmt.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: target, format: fmt)
+        let scaled = renderer.image { _ in image.draw(in: CGRect(origin: .zero, size: target)) }
+        return scaled.jpegData(compressionQuality: 0.9)
     }
 
     /// 封面被删掉时自动回退到最新一张
@@ -661,5 +721,15 @@ final class ThumbCache {
 
     func evict(_ id: String) {
         cache.removeObject(forKey: id as NSString)
+    }
+
+    func customCover(vault: Vault, album: Album) async -> UIImage? {
+        let key = "cover-\(album.id)"
+        if let hit = cached(key) { return hit }
+        let image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+            vault.customCoverImage(for: album)
+        }.value
+        if let image { cache.setObject(image, forKey: key as NSString) }
+        return image
     }
 }

@@ -117,8 +117,16 @@ struct ExportPackageView: View {
         errorText = ""
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(BackupState.fileName())
         Task { @MainActor in
+            let written = await Task.detached(priority: .userInitiated) { () -> Bool in
+                do {
+                    try VaultPackage.write(vault: vault, password: password, to: url)
+                    return true
+                } catch {
+                    return false
+                }
+            }.value
             do {
-                try VaultPackage.write(vault: vault, password: password, to: url)
+                if !written { throw VaultPackage.PackageError() }
                 packageURL = url
                 BackupState.lastExportAt = Date()
                 Haptics.success()
@@ -192,6 +200,9 @@ struct ImportPackageView: View {
                     Button("关闭") { dismiss() }
                 }
             }
+            .onDisappear {
+                if let pickedURL { try? FileManager.default.removeItem(at: pickedURL) }
+            }
             .fileImporter(isPresented: $showPicker, allowedContentTypes: [.data], allowsMultipleSelection: false) { result in
                 switch result {
                 case .success(let urls):
@@ -218,7 +229,7 @@ struct ImportPackageView: View {
         resultText = nil
         Task { @MainActor in
             do {
-                let result = try VaultPackage.merge(url: url, password: password, into: vault)
+                let result = try await VaultPackage.merge(url: url, password: password, into: vault)
                 var parts: [String] = []
                 if result.added > 0 { parts.append("新增 \(result.added) 个") }
                 if result.duplicated > 0 { parts.append("重复跳过 \(result.duplicated) 个") }

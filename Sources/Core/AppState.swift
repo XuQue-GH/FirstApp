@@ -35,6 +35,7 @@ final class AppState: ObservableObject {
             captureIntruder = savedCapture
         }
         Vault.ensureDirs()
+        Vault.clearTempPlayback()
     }
 
     // MARK: 是否有保险箱

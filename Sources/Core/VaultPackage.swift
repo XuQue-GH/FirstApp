@@ -131,7 +131,7 @@ enum VaultPackage {
     }
 
     /// 合并导入：同哈希跳过，新建缺少的相册
-    static func merge(url: URL, password: String, into vault: Vault) throws -> ImportResult {
+    static func merge(url: URL, password: String, into vault: Vault) async throws -> ImportResult {
         guard let handle = try? FileHandle(forReadingFrom: url) else { throw PackageError() }
         var salt = Data()
         var iterations = KDF.iterations
@@ -186,6 +186,7 @@ enum VaultPackage {
                 continue
             }
             let albumId = vault.ensureAlbum(named: entry.albumId, from: header.albums)
+            if result.added % 4 == 0 { await Task.yield() }
             if entry.kind == "video" {
                 if vault.importRawData(plain, kind: "video", albumId: albumId,
                                        createdAt: entry.createdAt, hash: hash,

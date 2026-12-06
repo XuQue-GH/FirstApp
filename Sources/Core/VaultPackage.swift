@@ -50,8 +50,7 @@ enum VaultPackage {
 
         var entries: [Entry] = []
         for item in vault.items {
-            guard let cipher = vault.rawCipher(for: item),
-                  let plain = VaultCrypto.decrypt(cipher, key: vault.key) else { continue }
+            guard let plain = vault.plaintext(for: item) else { continue }
             let sealed = VaultCrypto.encrypt(plain, key: key)
             guard !sealed.isEmpty else { continue }
             try bodyHandle.write(contentsOf: sealed)
@@ -133,22 +132,23 @@ enum VaultPackage {
     /// 合并导入：同哈希跳过，新建缺少的相册
     static func merge(url: URL, password: String, into vault: Vault) async throws -> ImportResult {
         guard let handle = try? FileHandle(forReadingFrom: url) else { throw PackageError() }
-        var salt = Data()
-        var iterations = KDF.iterations
+        var packageKey = SymmetricKey(size: .bits256)
         var header = Header(version: 1, createdAt: Date(), albums: [], entries: [])
         var bodyOffset: UInt64 = 0
 
         defer { try? handle.close() }
         do {
             guard let head = try handle.read(upToCount: 30), head.count == 30 else { throw PackageError() }
-            salt = head.subdata(in: 6..<22)
-            iterations = Int(readU32(head, at: 22))
+            let salt = head.subdata(in: 6..<22)
+            let iterations = Int(readU32(head, at: 22))
             let headerLen = Int(readU32(head, at: 26))
+            guard iterations > 0, headerLen > 0, headerLen < 64 * 1024 * 1024 else { throw PackageError() }
             guard let sealedHeader = try handle.read(upToCount: headerLen), sealedHeader.count == headerLen else {
                 throw PackageError()
             }
-            let key = KDF.derive(password: password, salt: salt, iterations: iterations)
-            guard let json = VaultCrypto.decrypt(sealedHeader, key: key),
+            // 派生一次就够，每条再派生会把导入拖成几十秒
+            packageKey = KDF.derive(password: password, salt: salt, iterations: iterations)
+            guard let json = VaultCrypto.decrypt(sealedHeader, key: packageKey),
                   let decoded = try? JSONDecoder().decode(Header.self, from: json) else {
                 throw PackageError()
             }
@@ -159,8 +159,9 @@ enum VaultPackage {
         }
 
         var result = ImportResult()
-        let known = vault.knownHashes
-        var usedHashes = known
+        var usedHashes = vault.knownHashes
+        vault.beginBatch()
+        defer { vault.endBatch() }
 
         for entry in header.entries {
             let expect = entry.bytes + 28
@@ -168,8 +169,7 @@ enum VaultPackage {
                 do {
                     try handle.seek(toOffset: bodyOffset)
                     guard let cipher = try handle.read(upToCount: expect), cipher.count == expect else { return nil }
-                    let key = KDF.derive(password: password, salt: salt, iterations: iterations)
-                    return VaultCrypto.decrypt(cipher, key: key)
+                    return VaultCrypto.decrypt(cipher, key: packageKey)
                 } catch {
                     return nil
                 }

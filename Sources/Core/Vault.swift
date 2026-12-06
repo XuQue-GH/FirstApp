@@ -125,7 +125,18 @@ final class Vault: ObservableObject {
         items = []
     }
 
+    /// 批量导入时先把清单写入攒起来，最后一次落盘
+    private var suspendPersist = false
+
+    func beginBatch() { suspendPersist = true }
+
+    func endBatch() {
+        suspendPersist = false
+        persist()
+    }
+
     private func persist() {
+        guard !suspendPersist else { return }
         let manifest = VaultManifest(version: 3, albums: albums, items: items)
         guard let plain = try? JSONEncoder().encode(manifest) else { return }
         let cipher = VaultCrypto.encrypt(plain, key: key)
@@ -234,7 +245,7 @@ final class Vault: ObservableObject {
         case failed
     }
 
-    /// 视频：先整段加密再落盘，明文只在临时目录里待一会儿
+    /// 视频：按 1MB 分块加密，导入再大的片子也不会把内存打爆
     func addVideo(fileURL source: URL, albumId: String? = nil) async -> ImportOutcome {
         let key = self.key
         let known = knownHashes
@@ -243,14 +254,9 @@ final class Vault: ObservableObject {
         let thumbDest = thumbURL(probeId)
 
         let result: (Int, String, Double)? = await Task.detached(priority: .userInitiated) { () -> (Int, String, Double)? in
-            guard let data = try? Data(contentsOf: source), !data.isEmpty else { return nil }
-            let hash = Vault.sha256(data)
+            guard let hash = Vault.fileSHA256(source) else { return nil }
             if known.contains(hash) { return (0, hash, 0) }
-            let cipher = VaultCrypto.encrypt(data, key: key)
-            guard !cipher.isEmpty else { return nil }
-            do {
-                try cipher.write(to: dest, options: [.atomic, .completeFileProtection])
-            } catch {
+            guard let size = Vault.streamEncrypt(source: source, dest: dest, key: key), size > 0 else {
                 return nil
             }
             if let poster = Vault.makeVideoPoster(url: source) {
@@ -258,7 +264,7 @@ final class Vault: ObservableObject {
                 try? tCipher.write(to: thumbDest, options: [.atomic, .completeFileProtection])
             }
             let seconds = CMTimeGetSeconds(AVURLAsset(url: source).duration)
-            return (data.count, hash, seconds.isFinite ? seconds : 0)
+            return (size, hash, seconds.isFinite ? seconds : 0)
         }.value
 
         guard let (size, hash, seconds) = result else { return .failed }
@@ -275,6 +281,9 @@ final class Vault: ObservableObject {
 
     /// 加密包导入 / 导出用
     func plaintext(for item: VaultItem) -> Data? {
+        if item.kind == "video" {
+            return Vault.streamDecryptToData(source: fileURL(item.id), key: key)
+        }
         guard let cipher = rawCipher(for: item) else { return nil }
         return VaultCrypto.decrypt(cipher, key: key)
     }
@@ -449,11 +458,17 @@ final class Vault: ObservableObject {
 
     /// 明文只落在临时目录，退出播放或上锁就删掉
     func makeTempPlaintext(for item: VaultItem, ext: String) -> URL? {
-        guard let cipher = try? Data(contentsOf: fileURL(item.id)),
-              let plain = VaultCrypto.decrypt(cipher, key: key) else { return nil }
         let fm = FileManager.default
         try? fm.createDirectory(at: Vault.playbackDir, withIntermediateDirectories: true)
         let url = Vault.playbackDir.appendingPathComponent("\(item.id).\(ext)")
+        try? fm.removeItem(at: url)
+
+        if item.kind == "video" {
+            guard Vault.streamDecrypt(source: fileURL(item.id), dest: url, key: key) else { return nil }
+            return url
+        }
+        guard let cipher = try? Data(contentsOf: fileURL(item.id)),
+              let plain = VaultCrypto.decrypt(cipher, key: key) else { return nil }
         do {
             try plain.write(to: url, options: [.atomic, .completeFileProtection])
             return url
@@ -474,6 +489,83 @@ final class Vault: ObservableObject {
             return String(format: "%d:%02d:%02d", m / 60, m % 60, sec)
         }
         return String(format: "%d:%02d", m, sec)
+    }
+
+    // MARK: 分块加解密
+
+    private static let chunkSize = 1 << 20
+
+    static func fileSHA256(_ url: URL) -> String? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while let chunk = try? handle.read(upToCount: chunkSize), !chunk.isEmpty {
+            hasher.update(data: chunk)
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    @discardableResult
+    static func streamEncrypt(source: URL, dest: URL, key: SymmetricKey) -> Int? {
+        guard let input = try? FileHandle(forReadingFrom: source) else { return nil }
+        defer { try? input.close() }
+        let fm = FileManager.default
+        try? fm.removeItem(at: dest)
+        guard fm.createFile(atPath: dest.path, contents: nil),
+              let out = try? FileHandle(forWritingTo: dest) else { return nil }
+        defer { try? out.close() }
+
+        var total = 0
+        do {
+            while let chunk = try input.read(upToCount: chunkSize), !chunk.isEmpty {
+                let sealed = VaultCrypto.encrypt(chunk, key: key)
+                guard !sealed.isEmpty else { return nil }
+                var length = UInt32(sealed.count).bigEndian
+                try out.write(contentsOf: Data(bytes: &length, count: 4))
+                try out.write(contentsOf: sealed)
+                total += chunk.count
+            }
+        } catch {
+            return nil
+        }
+        try? fm.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: dest.path)
+        return total
+    }
+
+    static func streamDecrypt(source: URL, dest: URL, key: SymmetricKey) -> Bool {
+        guard let input = try? FileHandle(forReadingFrom: source) else { return false }
+        defer { try? input.close() }
+        let fm = FileManager.default
+        try? fm.removeItem(at: dest)
+        guard fm.createFile(atPath: dest.path, contents: nil),
+              let out = try? FileHandle(forWritingTo: dest) else { return false }
+        defer { try? out.close() }
+        var written = 0
+
+        do {
+            while true {
+                guard let head = try input.read(upToCount: 4), head.count == 4 else { break }
+                let b = [UInt8](head)
+                let length = Int(UInt32(b[0]) << 24 | UInt32(b[1]) << 16 | UInt32(b[2]) << 8 | UInt32(b[3]))
+                guard length > 0, length < 8 * 1024 * 1024 else { return false }
+                guard let cipher = try input.read(upToCount: length), cipher.count == length else { return false }
+                guard let plain = VaultCrypto.decrypt(cipher, key: key) else { return false }
+                try out.write(contentsOf: plain)
+                written += plain.count
+            }
+        } catch {
+            return false
+        }
+        try? fm.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: dest.path)
+        return written > 0
+    }
+
+    static func streamDecryptToData(source: URL, key: SymmetricKey) -> Data? {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("dec-\(UUID().uuidString).bin")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        guard streamDecrypt(source: source, dest: tmp, key: key) else { return nil }
+        return try? Data(contentsOf: tmp)
     }
 
     static func sha256(_ data: Data) -> String {

@@ -32,7 +32,21 @@ struct CalculatorView: View {
             HistoryView(store: history)
         }
         .fullScreenCover(isPresented: $app.showingCapture) {
-            CaptureView()
+            SystemCameraView(onCapture: { media in
+                app.showingCapture = false
+                switch media.kind {
+                case .photo(let data):
+                    _ = QuickCaptureStore.shared.savePhoto(data)
+                case .video(let url):
+                    Task.detached(priority: .userInitiated) {
+                        QuickCaptureStore.shared.saveVideo(url)
+                        try? FileManager.default.removeItem(at: url)
+                    }
+                }
+            }, onCancel: {
+                app.showingCapture = false
+            })
+            .ignoresSafeArea()
         }
         .onAppear { Haptics.prepare() }
     }

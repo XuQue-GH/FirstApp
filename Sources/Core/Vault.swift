@@ -310,10 +310,14 @@ final class Vault: ObservableObject {
     func importRawData(_ plain: Data, kind: String, albumId: String,
                        createdAt: Date, hash: String, duration: Double?) -> VaultItem? {
         let id = UUID().uuidString
-        let cipher = VaultCrypto.encrypt(plain, key: key)
-        guard !cipher.isEmpty,
-              (try? cipher.write(to: fileURL(id), options: [.atomic, .completeFileProtection])) != nil else {
-            return nil
+        if kind == "video" {
+            guard Vault.writeChunked(plain, to: fileURL(id), key: key) else { return nil }
+        } else {
+            let cipher = VaultCrypto.encrypt(plain, key: key)
+            guard !cipher.isEmpty,
+                  (try? cipher.write(to: fileURL(id), options: [.atomic, .completeFileProtection])) != nil else {
+                return nil
+            }
         }
 
         var thumbData: Data?
@@ -530,6 +534,33 @@ final class Vault: ObservableObject {
         }
         try? fm.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: dest.path)
         return total
+    }
+
+    /// 已经拿到整段明文时（加密包导入），按同样的分块格式落盘
+    static func writeChunked(_ plain: Data, to dest: URL, key: SymmetricKey) -> Bool {
+        let fm = FileManager.default
+        try? fm.removeItem(at: dest)
+        guard fm.createFile(atPath: dest.path, contents: nil),
+              let out = try? FileHandle(forWritingTo: dest) else { return false }
+        defer { try? out.close() }
+
+        var offset = 0
+        do {
+            while offset < plain.count {
+                let end = min(offset + chunkSize, plain.count)
+                let chunk = plain.subdata(in: offset..<end)
+                let sealed = VaultCrypto.encrypt(chunk, key: key)
+                guard !sealed.isEmpty else { return false }
+                var length = UInt32(sealed.count).bigEndian
+                try out.write(contentsOf: Data(bytes: &length, count: 4))
+                try out.write(contentsOf: sealed)
+                offset = end
+            }
+        } catch {
+            return false
+        }
+        try? fm.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: dest.path)
+        return true
     }
 
     static func streamDecrypt(source: URL, dest: URL, key: SymmetricKey) -> Bool {

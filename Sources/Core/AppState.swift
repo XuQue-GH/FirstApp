@@ -84,6 +84,7 @@ final class AppState: ObservableObject {
         v.open()
         vault = v
         vaultMode = mode
+        obscured = false
         Haptics.success()
         withAnimation(.easeInOut(duration: 0.18)) {
             stage = .unlocked

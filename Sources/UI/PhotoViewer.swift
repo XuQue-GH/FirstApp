@@ -245,6 +245,7 @@ struct VideoPage: View {
     let vault: Vault
     let item: VaultItem
 
+    @EnvironmentObject private var app: AppState
     @State private var player: AVPlayer?
     @State private var failed = false
 
@@ -272,6 +273,13 @@ struct VideoPage: View {
             let made = AVPlayer(url: url)
             player = made
             made.play()
+        }
+        .onChange(of: app.obscured) { hidden in
+            if hidden {
+                player?.pause()
+            } else {
+                player?.play()
+            }
         }
         .onDisappear {
             player?.pause()

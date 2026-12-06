@@ -406,8 +406,9 @@ final class Vault: ObservableObject {
     }
 
     /// 已存在的明文哈希，用于「内容相同就跳过」
+    /// 回收站里的不算重复：删了再导回来应该是新的一张
     var knownHashes: Set<String> {
-        Set(items.compactMap { $0.hash })
+        Set(items.filter { $0.trashedAt == nil }.compactMap { $0.hash })
     }
 
     func move(_ list: [VaultItem], to albumId: String) {

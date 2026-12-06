@@ -465,8 +465,11 @@ struct AlbumDetailView: View {
                 .disabled(importing)
             }
         }
+        // 必须把 photoLibrary 交给选择器，否则 PhotosPickerItem.itemIdentifier 恒为 nil，
+        // 就永远拿不到系统相册里的原始 asset，也就没法在导入后删原图
         .photosPicker(isPresented: $showPicker, selection: $pickerItems, maxSelectionCount: 0,
-                      matching: .any(of: [.images, .videos]))
+                      matching: .any(of: [.images, .videos]),
+                      photoLibrary: PHPhotoLibrary.shared())
         .onChange(of: pickerItems) { newValue in
             guard !newValue.isEmpty else { return }
             let batch = newValue
@@ -687,7 +690,14 @@ struct AlbumDetailView: View {
         if imported > 0 { parts.append("导入 \(imported) 个") }
         if dupSkipped > 0 { parts.append("跳过重复 \(dupSkipped) 个") }
         if !failed.isEmpty { parts.append("失败 \(failed.count) 个") }
-        importNotice = parts.isEmpty ? "没有可导入的内容" : parts.joined(separator: "，")
+        var text = parts.isEmpty ? "没有可导入的内容" : parts.joined(separator: "，")
+        if imported > 0 && originIdentifiers.isEmpty {
+            let st = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+            if st != .authorized && st != .limited {
+                text += "\n没有相册权限，删不了原图。"
+            }
+        }
+        importNotice = text
         if imported > 0 { Haptics.success() } else if !failed.isEmpty { Haptics.error() }
     }
 

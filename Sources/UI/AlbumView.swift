@@ -1,5 +1,6 @@
 import SwiftUI
 import PhotosUI
+import Photos
 import UIKit
 import UniformTypeIdentifiers
 import CoreTransferable
@@ -345,6 +346,8 @@ struct AlbumDetailView: View {
     @State private var dupSkipped = 0
     @State private var exporting = false
     @State private var suppressTapFor: String?
+    @State private var showPicker = false
+    @State private var pendingDeleteIds: [String] = []
 
     private let columns = [
         GridItem(.flexible(), spacing: 3),
@@ -453,14 +456,17 @@ struct AlbumDetailView: View {
                 }
             }
             ToolbarItem(placement: .navigationBarTrailing) {
-                PhotosPicker(selection: $pickerItems, maxSelectionCount: 0,
-                                matching: .any(of: [.images, .videos])) {
+                Button {
+                    preparePicker()
+                } label: {
                     Image(systemName: "plus")
                         .font(.system(size: 20))
                 }
                 .disabled(importing)
             }
         }
+        .photosPicker(isPresented: $showPicker, selection: $pickerItems, maxSelectionCount: 0,
+                      matching: .any(of: [.images, .videos]))
         .onChange(of: pickerItems) { newValue in
             guard !newValue.isEmpty else { return }
             let batch = newValue
@@ -484,6 +490,11 @@ struct AlbumDetailView: View {
             get: { importNotice != nil },
             set: { if !$0 { importNotice = nil } }
         )) {
+            if !pendingDeleteIds.isEmpty {
+                Button("删除原图（\(pendingDeleteIds.count)）", role: .destructive) {
+                    Task { await deleteOriginals() }
+                }
+            }
             if !importFailures.isEmpty {
                 Button("重试失败的") {
                     Task { await retryFailed() }
@@ -622,6 +633,7 @@ struct AlbumDetailView: View {
         dupSkipped = 0
         var failed: [PhotosPickerItem] = []
         var imported = 0
+        var originIdentifiers: [String] = []
 
         if Vault.freeDiskBytes < 300 * 1024 * 1024 {
             importing = false
@@ -641,6 +653,7 @@ struct AlbumDetailView: View {
                 switch await vault.addVideo(fileURL: movie.url, albumId: albumId) {
                 case .added:
                     imported += 1
+                    if let ident = item.itemIdentifier { originIdentifiers.append(ident) }
                 case .duplicate:
                     dupSkipped += 1
                 case .failed:
@@ -657,6 +670,7 @@ struct AlbumDetailView: View {
                 }
                 if vault.addPhoto(data: data, albumId: albumId) != nil {
                     imported += 1
+                    if let ident = item.itemIdentifier { originIdentifiers.append(ident) }
                 } else {
                     failed.append(item)
                 }
@@ -666,6 +680,8 @@ struct AlbumDetailView: View {
         progressText = ""
         importing = false
         importFailures = failed
+        pendingDeleteIds = originIdentifiers
+        noticeTitle = "导入结果"
 
         var parts: [String] = []
         if imported > 0 { parts.append("导入 \(imported) 个") }
@@ -673,6 +689,55 @@ struct AlbumDetailView: View {
         if !failed.isEmpty { parts.append("失败 \(failed.count) 个") }
         importNotice = parts.isEmpty ? "没有可导入的内容" : parts.joined(separator: "，")
         if imported > 0 { Haptics.success() } else if !failed.isEmpty { Haptics.error() }
+    }
+
+    /// 打开选择器前先要一次相册权限：只有这样拿到的 PhotosPickerItem 才带 asset 标识，
+    /// 导入完才有办法把系统相册里的原图删掉
+    private func preparePicker() {
+        Task {
+            let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+            if status == .notDetermined {
+                _ = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+            }
+            showPicker = true
+        }
+    }
+
+    private func deleteOriginals() async {
+        let ids = pendingDeleteIds
+        pendingDeleteIds = []
+        guard !ids.isEmpty else { return }
+        try? await Task.sleep(nanoseconds: 400_000_000)
+
+        var status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        if status == .notDetermined {
+            status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+        }
+        guard status == .authorized || status == .limited else {
+            noticeTitle = "删除原图"
+            importNotice = "没有相册权限，删不了。需要的话到 设置 › 隐私与安全性 › 照片 里允许访问。"
+            return
+        }
+
+        let assets = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil)
+        guard assets.count > 0 else {
+            noticeTitle = "删除原图"
+            importNotice = "这些原图已经不在系统相册里了。"
+            return
+        }
+
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                PHAssetChangeRequest.deleteAssets(assets)
+            }
+            Haptics.success()
+            noticeTitle = "已删除原图"
+            importNotice = "从系统相册删掉了 \(assets.count) 个。"
+        } catch {
+            Haptics.error()
+            noticeTitle = "删除原图失败"
+            importNotice = "系统没让删。照片可能在 iCloud 云端，或者正被别的 App 占着。"
+        }
     }
 
     @MainActor

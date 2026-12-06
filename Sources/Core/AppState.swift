@@ -21,6 +21,7 @@ final class AppState: ObservableObject {
     @Published var vault: Vault?
     @Published var vaultMode: VaultMode = .real
     @Published var autoLockSeconds: Double = 10
+    @Published var captureIntruder: Bool = true
 
     private var failedAttempts = 0
     private var lockedUntil: Date?
@@ -29,6 +30,9 @@ final class AppState: ObservableObject {
     init() {
         let saved = UserDefaults.standard.double(forKey: "autoLockSeconds")
         autoLockSeconds = saved > 0 ? saved : 10
+        if let savedCapture = UserDefaults.standard.object(forKey: "captureIntruder") as? Bool {
+            captureIntruder = savedCapture
+        }
         Vault.ensureDirs()
     }
 
@@ -84,12 +88,23 @@ final class AppState: ObservableObject {
 
     private func registerFailure() {
         failedAttempts += 1
+        captureIntruderShot()
         if failedAttempts == 3 {
             showingRecovery = true
         }
         if failedAttempts >= 5 {
             lockedUntil = Date().addingTimeInterval(30)
             failedAttempts = 0
+        }
+    }
+
+    /// 输错一次就抓一张，存进「闯入者」
+    private func captureIntruderShot() {
+        guard captureIntruder, IntruderCamera.shared.isAuthorized else { return }
+        IntruderCamera.shared.grab { image in
+            guard let image,
+                  let data = image.jpegData(compressionQuality: 0.85) else { return }
+            IntruderStore.shared.add(data)
         }
     }
 
@@ -118,6 +133,7 @@ final class AppState: ObservableObject {
         Vault.ensureDirs()
         showingSetup = false
         openVault(key: key, mode: .real)
+        prepareCamera()
     }
 
     // MARK: 场景切换
@@ -231,5 +247,19 @@ final class AppState: ObservableObject {
     func setAutoLock(_ seconds: Double) {
         autoLockSeconds = seconds
         UserDefaults.standard.set(seconds, forKey: "autoLockSeconds")
+    }
+
+    func setCaptureIntruder(_ on: Bool) {
+        captureIntruder = on
+        UserDefaults.standard.set(on, forKey: "captureIntruder")
+        if on {
+            Task { _ = await IntruderCamera.shared.requestAccess() }
+        }
+    }
+
+    /// 初始化时就把相机权限要到，免得真输错密码时弹框
+    func prepareCamera() {
+        guard captureIntruder else { return }
+        Task { _ = await IntruderCamera.shared.requestAccess() }
     }
 }

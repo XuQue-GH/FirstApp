@@ -11,6 +11,8 @@ struct SettingsView: View {
     @State private var recoveryCode: String?
     @State private var showRecoverySheet = false
     @State private var showRemoveDecoy = false
+    @State private var showIntruders = false
+    @ObservedObject private var intruders = IntruderStore.shared
 
     var body: some View {
         NavigationStack {
@@ -30,6 +32,31 @@ struct SettingsView: View {
                         .listRowBackground(Color(white: 0.07))
                 } header: {
                     Text("防偷看")
+                }
+                .listRowBackground(Color(white: 0.07))
+
+                Section {
+                    Toggle("输错密码时抓拍", isOn: Binding(
+                        get: { app.captureIntruder },
+                        set: { app.setCaptureIntruder($0) }
+                    ))
+                    Button {
+                        showIntruders = true
+                    } label: {
+                        HStack {
+                            Text("闯入者记录").foregroundColor(.white)
+                            Spacer()
+                            Text("\(intruders.items.count) 张").foregroundColor(Theme.textDim)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(Theme.textDim)
+                        }
+                    }
+                    Text("输错一次就抓一张，存在独立的加密目录里，不用解锁也能写。")
+                        .font(.system(size: 12))
+                        .foregroundColor(Theme.textDim)
+                } header: {
+                    Text("闯入者")
                 }
                 .listRowBackground(Color(white: 0.07))
 
@@ -105,6 +132,9 @@ struct SettingsView: View {
             }
             .sheet(isPresented: $showDecoyPin) {
                 SetDecoyPinView()
+            }
+            .sheet(isPresented: $showIntruders) {
+                IntruderGridView()
             }
             .sheet(isPresented: $showRecoverySheet) {
                 if let code = recoveryCode {

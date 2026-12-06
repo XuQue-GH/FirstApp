@@ -36,6 +36,9 @@ struct AlbumView: View {
     @State private var progressText = ""
     @State private var viewerTarget: ViewerTarget?
     @State private var deleteTarget: VaultItem?
+    @State private var showCamera = false
+    @State private var showIntruders = false
+    @ObservedObject private var intruders = IntruderStore.shared
 
     private let columns = [
         GridItem(.flexible(), spacing: 3),
@@ -49,26 +52,32 @@ struct AlbumView: View {
                 Color.black.ignoresSafeArea()
 
                 ScrollView {
-                    LazyVGrid(columns: columns, spacing: 3) {
-                        ForEach(vault.items) { item in
-                            Button {
-                                if let idx = vault.items.firstIndex(of: item) {
-                                    viewerTarget = ViewerTarget(index: idx)
-                                }
-                            } label: {
-                                ThumbCell(vault: vault, item: item)
-                            }
-                            .buttonStyle(.plain)
-                            .contextMenu {
-                                Button(role: .destructive) {
-                                    deleteTarget = item
+                    VStack(spacing: 8) {
+                        if !intruders.items.isEmpty {
+                            intruderEntry
+                        }
+
+                        LazyVGrid(columns: columns, spacing: 3) {
+                            ForEach(vault.items) { item in
+                                Button {
+                                    if let idx = vault.items.firstIndex(of: item) {
+                                        viewerTarget = ViewerTarget(index: idx)
+                                    }
                                 } label: {
-                                    Label("删除", systemImage: "trash")
+                                    ThumbCell(vault: vault, item: item)
+                                }
+                                .buttonStyle(.plain)
+                                .contextMenu {
+                                    Button(role: .destructive) {
+                                        deleteTarget = item
+                                    } label: {
+                                        Label("删除", systemImage: "trash")
+                                    }
                                 }
                             }
                         }
+                        .padding(.horizontal, 3)
                     }
-                    .padding(.horizontal, 3)
                     .padding(.bottom, 20)
                 }
 
@@ -84,12 +93,28 @@ struct AlbumView: View {
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
+                    Button {
+                        showCamera = true
+                    } label: {
+                        Image(systemName: "camera")
+                            .font(.system(size: 19, weight: .regular))
+                    }
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
                     PhotosPicker(selection: $pickerItems, maxSelectionCount: 0, matching: .images) {
                         Image(systemName: "plus")
                             .font(.system(size: 20, weight: .regular))
                     }
                     .disabled(importing)
                 }
+            }
+            .fullScreenCover(isPresented: $showCamera) {
+                CameraPickerView { data in
+                    _ = vault.addPhoto(data: data)
+                }
+            }
+            .sheet(isPresented: $showIntruders) {
+                IntruderGridView()
             }
             .onChange(of: pickerItems) { newValue in
                 guard !newValue.isEmpty else { return }
@@ -122,6 +147,33 @@ struct AlbumView: View {
             }
         }
         .preferredColorScheme(.dark)
+    }
+
+    private var intruderEntry: some View {
+        Button {
+            showIntruders = true
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "eye.trianglebadge.exclamationmark")
+                    .font(.system(size: 16))
+                    .foregroundColor(.orange)
+                Text("闯入者")
+                    .font(.system(size: 16))
+                    .foregroundColor(.white)
+                Text("\(intruders.items.count) 张")
+                    .font(.system(size: 14))
+                    .foregroundColor(Theme.textDim)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(Theme.textDim)
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 50)
+            .background(RoundedRectangle(cornerRadius: 12).fill(Color(white: 0.09)))
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 12)
     }
 
     private var emptyState: some View {

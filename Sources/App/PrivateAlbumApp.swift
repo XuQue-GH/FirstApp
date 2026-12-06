@@ -9,7 +9,6 @@ struct PrivateAlbumApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(app)
-                .preferredColorScheme(.dark)
         }
     }
 }
@@ -17,6 +16,7 @@ struct PrivateAlbumApp: App {
 struct RootView: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         ZStack {
@@ -29,12 +29,19 @@ struct RootView: View {
                     .transition(.opacity)
             }
         }
-        .background(Color.black.ignoresSafeArea())
+        .background(Color(.systemBackground).ignoresSafeArea())
+        .palette(scheme)
         .onChange(of: scenePhase) { newPhase in
             app.scenePhaseChanged(newPhase)
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.userDidTakeScreenshotNotification)) { _ in
             app.screenshotDetected()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIScreen.capturedDidChangeNotification)) { _ in
+            app.screenCaptureChanged(UIScreen.main.isCaptured)
+        }
+        .onAppear {
+            app.screenCaptureChanged(UIScreen.main.isCaptured)
         }
         .fullScreenCover(isPresented: $app.showingSetup) {
             SetupView()

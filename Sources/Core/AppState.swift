@@ -22,6 +22,7 @@ final class AppState: ObservableObject {
     @Published var vaultMode: VaultMode = .real
     @Published var autoLockSeconds: Double = 10
     @Published var captureIntruder: Bool = true
+    @Published var isScreenCaptured: Bool = false
 
     private var failedAttempts = 0
     private var lockedUntil: Date?
@@ -157,6 +158,15 @@ final class AppState: ObservableObject {
 
     func screenshotDetected() {
         if stage == .unlocked { lock() }
+    }
+
+    /// 录屏 / 投屏一开始就把相册收起来
+    func screenCaptureChanged(_ capturing: Bool) {
+        isScreenCaptured = capturing
+        if capturing, stage == .unlocked {
+            obscured = true
+            lock()
+        }
     }
 
     // MARK: 密码管理

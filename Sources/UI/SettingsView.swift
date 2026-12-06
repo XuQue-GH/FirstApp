@@ -28,12 +28,12 @@ struct SettingsView: View {
                     }
                     Text("切到后台立刻盖上计算器，离开超过这个时间回来就上锁。")
                         .font(.system(size: 12))
-                        .foregroundColor(Theme.textDim)
-                        .listRowBackground(Color(white: 0.07))
+                        .foregroundColor(.secondary)
+                        .listRowBackground(Color(.secondarySystemBackground))
                 } header: {
                     Text("防偷看")
                 }
-                .listRowBackground(Color(white: 0.07))
+                .listRowBackground(Color(.secondarySystemBackground))
 
                 Section {
                     Toggle("输错密码时抓拍", isOn: Binding(
@@ -44,21 +44,21 @@ struct SettingsView: View {
                         showIntruders = true
                     } label: {
                         HStack {
-                            Text("闯入者记录").foregroundColor(.white)
+                            Text("闯入者记录").foregroundColor(.primary)
                             Spacer()
-                            Text("\(intruders.items.count) 张").foregroundColor(Theme.textDim)
+                            Text("\(intruders.items.count) 张").foregroundColor(.secondary)
                             Image(systemName: "chevron.right")
                                 .font(.system(size: 12, weight: .semibold))
-                                .foregroundColor(Theme.textDim)
+                                .foregroundColor(.secondary)
                         }
                     }
                     Text("输错一次就抓一张，存在独立的加密目录里，不用解锁也能写。")
                         .font(.system(size: 12))
-                        .foregroundColor(Theme.textDim)
+                        .foregroundColor(.secondary)
                 } header: {
                     Text("闯入者")
                 }
-                .listRowBackground(Color(white: 0.07))
+                .listRowBackground(Color(.secondarySystemBackground))
 
                 Section {
                     Button("修改 6 位密码") { showChangePin = true }
@@ -80,23 +80,23 @@ struct SettingsView: View {
                     Text("假密码进去是另一套空相册，看不到这里的照片。")
                         .font(.system(size: 12))
                 }
-                .listRowBackground(Color(white: 0.07))
+                .listRowBackground(Color(.secondarySystemBackground))
 
                 Section {
                     HStack {
                         Text("已加密照片")
                         Spacer()
-                        Text("\(vault.liveItems.count) 张").foregroundColor(Theme.textDim)
+                        Text("\(vault.liveItems.count) 张").foregroundColor(.secondary)
                     }
                     HStack {
                         Text("占用空间")
                         Spacer()
-                        Text(vault.totalSizeText).foregroundColor(Theme.textDim)
+                        Text(vault.totalSizeText).foregroundColor(.secondary)
                     }
                 } header: {
                     Text("存储")
                 }
-                .listRowBackground(Color(white: 0.07))
+                .listRowBackground(Color(.secondarySystemBackground))
 
                 Section {
                     Button {
@@ -108,12 +108,12 @@ struct SettingsView: View {
                         Text("当前空间")
                         Spacer()
                         Text(app.vaultMode == .real ? "主空间" : "第二空间")
-                            .foregroundColor(Theme.textDim)
+                            .foregroundColor(.secondary)
                     }
                     HStack {
                         Text("版本")
                         Spacer()
-                        Text("0.1 · PrivateAlbum").foregroundColor(Theme.textDim)
+                        Text("0.1 · PrivateAlbum").foregroundColor(.secondary)
                     }
                 } header: {
                     Text("其它")
@@ -121,10 +121,10 @@ struct SettingsView: View {
                     Text("照片以 AES-256-GCM 单独加密存放，密钥由 6 位密码派生，只在本机。\n全部离线，不联网。")
                         .font(.system(size: 12))
                 }
-                .listRowBackground(Color(white: 0.07))
+                .listRowBackground(Color(.secondarySystemBackground))
             }
             .scrollContentBackground(.hidden)
-            .background(Color.black.ignoresSafeArea())
+            .background(Color(.systemBackground).ignoresSafeArea())
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.large)
             .sheet(isPresented: $showChangePin) {
@@ -150,7 +150,6 @@ struct SettingsView: View {
                 Text("假密码会失效，第二空间里的照片不会被删除，但需要重新设置假密码才能再进去。")
             }
         }
-        .preferredColorScheme(.dark)
     }
 }
 
@@ -177,11 +176,11 @@ struct ChangePinView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                Color.black.ignoresSafeArea()
+                Color(.systemBackground).ignoresSafeArea()
                 VStack(spacing: 26) {
                     Text(title)
                         .font(.system(size: 22, weight: .semibold))
-                        .foregroundColor(.white)
+                        .foregroundColor(.primary)
                         .padding(.top, 20)
 
                     PinPad(value: $input, length: 6) { advance() }
@@ -200,7 +199,6 @@ struct ChangePinView: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
     }
 
     private func advance() {
@@ -254,15 +252,15 @@ struct SetDecoyPinView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                Color.black.ignoresSafeArea()
+                Color(.systemBackground).ignoresSafeArea()
                 VStack(spacing: 22) {
                     Text(stage == 0 ? "设置假密码" : "再输一次")
                         .font(.system(size: 22, weight: .semibold))
-                        .foregroundColor(.white)
+                        .foregroundColor(.primary)
                         .padding(.top, 20)
                     Text("输假密码同样长按「=」进入，只能看到第二空间")
                         .font(.system(size: 13))
-                        .foregroundColor(Theme.textDim)
+                        .foregroundColor(.secondary)
 
                     PinPad(value: stage == 0 ? $input : $confirmInput, length: 6) { advance() }
 
@@ -280,7 +278,6 @@ struct SetDecoyPinView: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
     }
 
     private func advance() {
@@ -320,21 +317,21 @@ struct RecoveryCodeSheet: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                Color.black.ignoresSafeArea()
+                Color(.systemBackground).ignoresSafeArea()
                 VStack(spacing: 20) {
                     Text("新的恢复码")
                         .font(.system(size: 22, weight: .semibold))
-                        .foregroundColor(.white)
+                        .foregroundColor(.primary)
                     Text("旧恢复码已作废，只显示这一次")
                         .font(.system(size: 13))
-                        .foregroundColor(Theme.textDim)
+                        .foregroundColor(.secondary)
 
                     Text(code)
                         .font(.system(size: 26, weight: .medium, design: .monospaced))
-                        .foregroundColor(.white)
+                        .foregroundColor(.primary)
                         .padding(.vertical, 18)
                         .padding(.horizontal, 20)
-                        .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.08)))
+                        .background(RoundedRectangle(cornerRadius: 14).fill(Color(.secondarySystemBackground)))
                         .textSelection(.enabled)
 
                     HStack(spacing: 12) {
@@ -345,7 +342,7 @@ struct RecoveryCodeSheet: View {
                             Label(copied ? "已拷贝" : "拷贝", systemImage: "doc.on.doc")
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 12)
-                                .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.10)))
+                                .background(RoundedRectangle(cornerRadius: 12).fill(Color(.tertiarySystemBackground)))
                         }
                         Button {
                             showExporter = true
@@ -353,10 +350,10 @@ struct RecoveryCodeSheet: View {
                             Label("存到文件", systemImage: "folder")
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 12)
-                                .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.10)))
+                                .background(RoundedRectangle(cornerRadius: 12).fill(Color(.tertiarySystemBackground)))
                         }
                     }
-                    .foregroundColor(.white)
+                    .foregroundColor(.primary)
                     .padding(.horizontal, 26)
 
                     Spacer()
@@ -371,7 +368,6 @@ struct RecoveryCodeSheet: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
         .fileExporter(
             isPresented: $showExporter,
             document: PlainTextDocument(text: "私密相册 恢复码\n\n\(code)\n\n区分大小写，请妥善保管。"),

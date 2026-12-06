@@ -10,12 +10,14 @@ struct PinPad: View {
     var length: Int = 6
     var onComplete: (() -> Void)? = nil
 
+    @Environment(\.palette) private var palette
+
     var body: some View {
         VStack(spacing: 20) {
             HStack(spacing: 16) {
                 ForEach(0..<length, id: \.self) { index in
                     Circle()
-                        .fill(index < value.count ? Color.white : Color.white.opacity(0.16))
+                        .fill(index < value.count ? palette.text : palette.text.opacity(0.16))
                         .frame(width: 13, height: 13)
                 }
             }
@@ -33,11 +35,14 @@ struct PinPad: View {
                     Color.clear.frame(width: 76, height: 76)
                     digitKey("0")
                     Button {
-                        if !value.isEmpty { value.removeLast() }
+                        if !value.isEmpty {
+                            Haptics.key()
+                            value.removeLast()
+                        }
                     } label: {
                         Image(systemName: "delete.left")
                             .font(.system(size: 24))
-                            .foregroundColor(.white)
+                            .foregroundColor(palette.text)
                             .frame(width: 76, height: 76)
                             .contentShape(Circle())
                     }
@@ -50,14 +55,15 @@ struct PinPad: View {
     private func digitKey(_ digit: String) -> some View {
         Button {
             guard value.count < length else { return }
+            Haptics.key()
             value += digit
             if value.count == length { onComplete?() }
         } label: {
             Text(digit)
                 .font(.system(size: 30, weight: .regular))
-                .foregroundColor(.white)
+                .foregroundColor(palette.text)
                 .frame(width: 76, height: 76)
-                .background(Color.white.opacity(0.09))
+                .background(palette.keyNumber)
                 .clipShape(Circle())
                 .contentShape(Circle())
         }
@@ -69,6 +75,7 @@ struct PinPad: View {
 
 struct SetupView: View {
     @EnvironmentObject private var app: AppState
+    @Environment(\.palette) private var palette
     @Environment(\.dismiss) private var dismiss
 
     @State private var step = 0
@@ -81,11 +88,11 @@ struct SetupView: View {
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            palette.background.ignoresSafeArea()
             VStack(spacing: 0) {
                 HStack {
                     Button("取消") { dismiss() }
-                        .foregroundColor(Theme.textDim)
+                        .foregroundColor(palette.textDim)
                     Spacer()
                 }
                 .padding(.horizontal, 20)
@@ -102,7 +109,6 @@ struct SetupView: View {
                 Spacer(minLength: 10)
             }
         }
-        .preferredColorScheme(.dark)
         .fileExporter(
             isPresented: $showExporter,
             document: PlainTextDocument(text: exportText),
@@ -147,7 +153,9 @@ struct SetupView: View {
                     recoveryCode = VaultCrypto.newRecoveryCode()
                     step = 2
                     errorText = ""
+                    Haptics.success()
                 } else {
+                    Haptics.error()
                     errorText = "两次输入不一致，重新设置"
                     pin = ""
                     confirmPin = ""
@@ -167,41 +175,44 @@ struct SetupView: View {
 
             Text(recoveryCode)
                 .font(.system(size: 26, weight: .medium, design: .monospaced))
-                .foregroundColor(.white)
+                .foregroundColor(palette.text)
                 .padding(.vertical, 18)
                 .padding(.horizontal, 20)
-                .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.08)))
+                .background(RoundedRectangle(cornerRadius: 14).fill(palette.panel))
                 .textSelection(.enabled)
 
             HStack(spacing: 12) {
                 Button {
                     UIPasteboard.general.string = recoveryCode
                     copied = true
+                    Haptics.tap()
                 } label: {
                     Label(copied ? "已拷贝" : "拷贝", systemImage: "doc.on.doc")
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 12)
-                        .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.10)))
+                        .background(RoundedRectangle(cornerRadius: 12).fill(palette.panel))
                 }
                 Button {
                     showExporter = true
+                    Haptics.tap()
                 } label: {
                     Label("存到文件", systemImage: "folder")
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 12)
-                        .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.10)))
+                        .background(RoundedRectangle(cornerRadius: 12).fill(palette.panel))
                 }
             }
-            .foregroundColor(.white)
+            .foregroundColor(palette.text)
             .padding(.horizontal, 30)
 
             Text("丢了这串码，密码又想不起来，照片就打不开了。")
                 .font(.system(size: 13))
-                .foregroundColor(Theme.textDim)
+                .foregroundColor(palette.textDim)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 30)
 
             Button {
+                Haptics.success()
                 app.completeSetup(password: pin, recoveryCode: recoveryCode)
             } label: {
                 Text("我保存好了，进入相册")
@@ -218,10 +229,10 @@ struct SetupView: View {
 
     private func titleBlock(_ title: String, subtitle: String) -> some View {
         VStack(spacing: 8) {
-            Text(title).font(.system(size: 24, weight: .semibold)).foregroundColor(.white)
+            Text(title).font(.system(size: 24, weight: .semibold)).foregroundColor(palette.text)
             Text(subtitle)
                 .font(.system(size: 14))
-                .foregroundColor(Theme.textDim)
+                .foregroundColor(palette.textDim)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 30)
         }
@@ -232,6 +243,7 @@ struct SetupView: View {
 
 struct RecoveryView: View {
     @EnvironmentObject private var app: AppState
+    @Environment(\.palette) private var palette
     @Environment(\.dismiss) private var dismiss
 
     @State private var step = 0
@@ -255,11 +267,11 @@ struct RecoveryView: View {
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            palette.background.ignoresSafeArea()
             VStack(spacing: 0) {
                 HStack {
                     Button("返回") { dismiss() }
-                        .foregroundColor(Theme.textDim)
+                        .foregroundColor(palette.textDim)
                     Spacer()
                 }
                 .padding(.horizontal, 20)
@@ -272,17 +284,16 @@ struct RecoveryView: View {
                 Spacer(minLength: 12)
             }
         }
-        .preferredColorScheme(.dark)
         .onReceive(ticker) { now = $0 }
     }
 
     private var codeStep: some View {
         VStack(spacing: 20) {
             VStack(spacing: 8) {
-                Text("输入恢复码").font(.system(size: 24, weight: .semibold)).foregroundColor(.white)
+                Text("输入恢复码").font(.system(size: 24, weight: .semibold)).foregroundColor(palette.text)
                 Text("区分大小写，注意大小写字母和数字")
                     .font(.system(size: 14))
-                    .foregroundColor(Theme.textDim)
+                    .foregroundColor(palette.textDim)
             }
 
             HStack(spacing: 8) {
@@ -299,15 +310,15 @@ struct RecoveryView: View {
                 .textContentType(.password)
                 .padding(.horizontal, 14)
                 .frame(height: 48)
-                .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.08)))
-                .foregroundColor(.white)
+                .background(RoundedRectangle(cornerRadius: 12).fill(palette.panel))
+                .foregroundColor(palette.text)
 
                 Button {
                     revealed.toggle()
                 } label: {
                     Image(systemName: revealed ? "eye.slash" : "eye")
                         .font(.system(size: 18))
-                        .foregroundColor(Theme.textDim)
+                        .foregroundColor(palette.textDim)
                         .frame(width: 44, height: 48)
                 }
                 .buttonStyle(.plain)
@@ -332,7 +343,7 @@ struct RecoveryView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 15)
                     .background(RoundedRectangle(cornerRadius: 14)
-                        .fill(code.isEmpty || lockedRemaining > 0 ? Color.white.opacity(0.12) : Theme.blue))
+                        .fill(code.isEmpty || lockedRemaining > 0 ? palette.keyNumber : Theme.blue))
             }
             .padding(.horizontal, 30)
             .disabled(code.isEmpty || lockedRemaining > 0)
@@ -341,7 +352,7 @@ struct RecoveryView: View {
 
             Text("恢复码在首次初始化时生成。没保存过就只能重装 App 了。")
                 .font(.system(size: 13))
-                .foregroundColor(Theme.textDim)
+                .foregroundColor(palette.textDim)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 30)
         }
@@ -350,10 +361,10 @@ struct RecoveryView: View {
     private var newPinStep: some View {
         VStack(spacing: 26) {
             VStack(spacing: 8) {
-                Text("设置新的 6 位密码").font(.system(size: 24, weight: .semibold)).foregroundColor(.white)
+                Text("设置新的 6 位密码").font(.system(size: 24, weight: .semibold)).foregroundColor(palette.text)
                 Text(pinStage == 0 ? "输入新密码" : "再输一次确认")
                     .font(.system(size: 14))
-                    .foregroundColor(Theme.textDim)
+                    .foregroundColor(palette.textDim)
             }
 
             PinPad(value: $pinInput, length: 6) {
@@ -363,8 +374,10 @@ struct RecoveryView: View {
                     pinStage = 1
                     errorText = ""
                 } else if pinInput == firstPin {
+                    Haptics.success()
                     finish()
                 } else {
+                    Haptics.error()
                     errorText = "两次输入不一致，重新设置"
                     pinInput = ""
                     firstPin = ""
@@ -382,6 +395,7 @@ struct RecoveryView: View {
         guard lockedRemaining == 0 else { return }
         let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
         if let key = app.verifyRecoveryCode(trimmed) {
+            Haptics.success()
             recoveredKey = key
             errorText = ""
             pinInput = ""
@@ -389,6 +403,7 @@ struct RecoveryView: View {
             pinStage = 0
             step = 1
         } else {
+            Haptics.error()
             failures += 1
             errorText = "恢复码不对"
             if failures >= 5 {

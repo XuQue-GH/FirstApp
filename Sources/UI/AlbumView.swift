@@ -16,7 +16,6 @@ struct AlbumRootView: View {
                 .tabItem { Label("设置", systemImage: "gearshape.fill") }
         }
         .tint(Theme.blue)
-        .preferredColorScheme(.dark)
     }
 }
 
@@ -60,7 +59,7 @@ struct AlbumListView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                Color.black.ignoresSafeArea()
+                Color(.systemBackground).ignoresSafeArea()
 
                 ScrollView {
                     VStack(spacing: 12) {
@@ -106,14 +105,14 @@ struct AlbumListView: View {
                                 Spacer()
                                 Text("\(vault.trashedItems.count) 张")
                                     .font(.system(size: 14))
-                                    .foregroundColor(Theme.textDim)
+                                    .foregroundColor(.secondary)
                                 Image(systemName: "chevron.right")
                                     .font(.system(size: 13, weight: .semibold))
-                                    .foregroundColor(Theme.textDim)
+                                    .foregroundColor(.secondary)
                             }
                             .padding(.horizontal, 14)
                             .frame(height: 50)
-                            .background(RoundedRectangle(cornerRadius: 12).fill(Color(white: 0.09)))
+                            .background(RoundedRectangle(cornerRadius: 12).fill(Color(.secondarySystemBackground)))
                         }
                         .buttonStyle(.plain)
                         .padding(.horizontal, 16)
@@ -198,18 +197,18 @@ struct AlbumListView: View {
                     .foregroundColor(.orange)
                 Text("闯入者")
                     .font(.system(size: 16))
-                    .foregroundColor(.white)
+                    .foregroundColor(.primary)
                 Text("\(intruders.items.count) 张")
                     .font(.system(size: 14))
-                    .foregroundColor(Theme.textDim)
+                    .foregroundColor(.secondary)
                 Spacer()
                 Image(systemName: "chevron.right")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(Theme.textDim)
+                    .foregroundColor(.secondary)
             }
             .padding(.horizontal, 14)
             .frame(height: 50)
-            .background(RoundedRectangle(cornerRadius: 12).fill(Color(white: 0.09)))
+            .background(RoundedRectangle(cornerRadius: 12).fill(Color(.secondarySystemBackground)))
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 16)
@@ -247,7 +246,7 @@ struct AlbumCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ZStack {
-                RoundedRectangle(cornerRadius: 14).fill(Color(white: 0.10))
+                RoundedRectangle(cornerRadius: 14).fill(Color(.tertiarySystemBackground))
                 if let cover {
                     Image(uiImage: cover)
                         .resizable()
@@ -263,11 +262,11 @@ struct AlbumCard: View {
 
             Text(album.name)
                 .font(.system(size: 15, weight: .medium))
-                .foregroundColor(.white)
+                .foregroundColor(.primary)
                 .lineLimit(1)
             Text("\(count) 张")
                 .font(.system(size: 12))
-                .foregroundColor(Theme.textDim)
+                .foregroundColor(.secondary)
         }
         .task(id: album.coverItemId ?? "auto-\(count)") {
             cover = nil
@@ -304,7 +303,7 @@ struct AlbumDetailView: View {
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            Color(.systemBackground).ignoresSafeArea()
 
             ScrollView {
                 LazyVGrid(columns: columns, spacing: 3) {
@@ -352,7 +351,7 @@ struct AlbumDetailView: View {
                         .foregroundColor(Color(white: 0.35))
                     Text("这个相册还没有照片")
                         .font(.system(size: 16))
-                        .foregroundColor(Color(white: 0.55))
+                        .foregroundColor(.secondary)
                     Text("点右上角 + 导入，或直接拍一张")
                         .font(.system(size: 13))
                         .foregroundColor(Color(white: 0.35))
@@ -447,7 +446,7 @@ struct AlbumDetailView: View {
         HStack(spacing: 14) {
             Text("已选 \(selected.count) 张")
                 .font(.system(size: 14))
-                .foregroundColor(.white)
+                .foregroundColor(.primary)
             Spacer()
             Button {
                 showMove = true
@@ -472,15 +471,15 @@ struct AlbumDetailView: View {
 
     private var importOverlay: some View {
         ZStack {
-            Color.black.opacity(0.75).ignoresSafeArea()
+            Color(.systemBackground).opacity(0.85).ignoresSafeArea()
             VStack(spacing: 14) {
-                ProgressView().tint(.white)
+                ProgressView()
                 Text(progressText.isEmpty ? "正在导入" : progressText)
                     .font(.system(size: 15))
-                    .foregroundColor(.white)
+                    .foregroundColor(.primary)
             }
             .padding(28)
-            .background(RoundedRectangle(cornerRadius: 16).fill(Color(white: 0.14)))
+            .background(RoundedRectangle(cornerRadius: 16).fill(Color(.tertiarySystemBackground)))
         }
     }
 
@@ -530,14 +529,14 @@ struct MoveToAlbumSheet: View {
                             Text(album.name).foregroundColor(.white)
                             Spacer()
                             Text("\(vault.count(in: album.id)) 张")
-                                .foregroundColor(Theme.textDim)
+                                .foregroundColor(.secondary)
                         }
                     }
-                    .listRowBackground(Color(white: 0.07))
+                    .listRowBackground(Color(.secondarySystemBackground))
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(Color.black.ignoresSafeArea())
+            .background(Color(.systemBackground).ignoresSafeArea())
             .navigationTitle("移动到")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -546,7 +545,6 @@ struct MoveToAlbumSheet: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
     }
 }
 
@@ -567,7 +565,7 @@ struct TrashView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                Color.black.ignoresSafeArea()
+                Color(.systemBackground).ignoresSafeArea()
 
                 if vault.trashedItems.isEmpty {
                     VStack(spacing: 8) {
@@ -576,7 +574,7 @@ struct TrashView: View {
                             .foregroundColor(Color(white: 0.35))
                         Text("回收站是空的")
                             .font(.system(size: 16))
-                            .foregroundColor(Theme.textDim)
+                            .foregroundColor(.secondary)
                     }
                 } else {
                     ScrollView {
@@ -620,7 +618,6 @@ struct TrashView: View {
                 Text("清空后无法恢复。")
             }
         }
-        .preferredColorScheme(.dark)
     }
 }
 
@@ -633,7 +630,7 @@ struct ThumbCell: View {
 
     var body: some View {
         ZStack {
-            Rectangle().fill(Color(white: 0.12))
+            Rectangle().fill(Color(.tertiarySystemBackground))
             if let image {
                 Image(uiImage: image)
                     .resizable()
@@ -647,120 +644,6 @@ struct ThumbCell: View {
             if image == nil {
                 image = await ThumbCache.shared.thumb(vault: vault, item: item)
             }
-        }
-    }
-}
-
-// MARK: - 大图
-
-struct ViewerTarget: Identifiable {
-    let id = UUID()
-    let index: Int
-}
-
-struct PhotoViewer: View {
-    @ObservedObject var vault: Vault
-    let items: [VaultItem]
-    let startIndex: Int
-    let onDelete: (VaultItem) -> Void
-
-    @Environment(\.dismiss) private var dismiss
-    @EnvironmentObject private var app: AppState
-    @State private var index: Int
-    @State private var showDeleteConfirm = false
-
-    init(vault: Vault, items: [VaultItem], startIndex: Int, onDelete: @escaping (VaultItem) -> Void) {
-        self.vault = vault
-        self.items = items
-        self.startIndex = startIndex
-        self.onDelete = onDelete
-        _index = State(initialValue: startIndex)
-    }
-
-    var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-
-            TabView(selection: $index) {
-                ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
-                    PhotoPage(vault: vault, item: item)
-                        .tag(idx)
-                }
-            }
-            .tabViewStyle(.page(indexDisplayMode: .never))
-            .ignoresSafeArea()
-
-            VStack {
-                HStack(spacing: 18) {
-                    Button {
-                        dismiss()
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundColor(.white)
-                            .frame(width: 38, height: 38)
-                            .background(Circle().fill(Color.black.opacity(0.45)))
-                    }
-                    Spacer()
-                    Text("\(min(index + 1, items.count)) / \(items.count)")
-                        .font(.system(size: 14))
-                        .foregroundColor(.white.opacity(0.8))
-                    Spacer()
-                    Button {
-                        showDeleteConfirm = true
-                    } label: {
-                        Image(systemName: "trash")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundColor(.white)
-                            .frame(width: 38, height: 38)
-                            .background(Circle().fill(Color.black.opacity(0.45)))
-                    }
-                }
-                .padding(.horizontal, 18)
-                .padding(.top, 6)
-
-                Spacer()
-            }
-
-            if app.obscured {
-                Color.black.ignoresSafeArea()
-            }
-        }
-        .preferredColorScheme(.dark)
-        .confirmationDialog("删除这张照片？", isPresented: $showDeleteConfirm, titleVisibility: .visible) {
-            Button("删除", role: .destructive) {
-                guard index < items.count else { return }
-                onDelete(items[index])
-                dismiss()
-            }
-            Button("取消", role: .cancel) { }
-        } message: {
-            Text("会先放进回收站。")
-        }
-    }
-}
-
-struct PhotoPage: View {
-    let vault: Vault
-    let item: VaultItem
-    @State private var image: UIImage?
-
-    var body: some View {
-        ZStack {
-            Color.black
-            if let image {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFit()
-            } else {
-                ProgressView().tint(.white)
-            }
-        }
-        .task(id: item.id) {
-            let loaded = await Task.detached(priority: .userInitiated) { () -> UIImage? in
-                vault.displayImage(for: item)
-            }.value
-            image = loaded
         }
     }
 }

@@ -17,7 +17,7 @@ struct IntruderGridView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                Color.black.ignoresSafeArea()
+                Color(.systemBackground).ignoresSafeArea()
 
                 if store.items.isEmpty {
                     VStack(spacing: 8) {
@@ -26,7 +26,7 @@ struct IntruderGridView: View {
                             .foregroundColor(Color(white: 0.35))
                         Text("还没有记录")
                             .font(.system(size: 16))
-                            .foregroundColor(Theme.textDim)
+                            .foregroundColor(.secondary)
                     }
                 } else {
                     ScrollView {
@@ -70,7 +70,7 @@ struct IntruderGridView: View {
                 IntruderFullView(store: store, shot: shot)
             }
         }
-        .preferredColorScheme(.dark)
+
     }
 }
 

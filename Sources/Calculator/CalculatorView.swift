@@ -3,6 +3,7 @@ import UIKit
 
 struct CalculatorView: View {
     @EnvironmentObject private var app: AppState
+    @Environment(\.palette) private var palette
     @StateObject private var engine = CalculatorEngine()
     @StateObject private var history = HistoryStore()
 
@@ -26,10 +27,11 @@ struct CalculatorView: View {
                     .padding(.bottom, 6)
             }
         }
-        .background(Color.black.ignoresSafeArea())
+        .background(palette.background.ignoresSafeArea())
         .sheet(isPresented: $showingHistory) {
             HistoryView(store: history)
         }
+        .onAppear { Haptics.prepare() }
     }
 
     // MARK: 顶部
@@ -37,11 +39,12 @@ struct CalculatorView: View {
     private var topBar: some View {
         HStack {
             Button {
+                Haptics.tap()
                 showingHistory = true
             } label: {
                 Text("历史")
                     .font(.system(size: 17))
-                    .foregroundColor(Theme.textDim)
+                    .foregroundColor(palette.textDim)
             }
             .opacity(history.records.isEmpty ? 0.0 : 1.0)
             .disabled(history.records.isEmpty)
@@ -64,7 +67,7 @@ struct CalculatorView: View {
             ForEach(recentRecords) { record in
                 Text("\(record.expression)=\(record.result)")
                     .font(.system(size: 17))
-                    .foregroundColor(Theme.textDim)
+                    .foregroundColor(palette.textDim)
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
                     .frame(maxWidth: .infinity, alignment: .trailing)
@@ -72,7 +75,7 @@ struct CalculatorView: View {
 
             Text(engine.expressionLine)
                 .font(.system(size: 26, weight: .light))
-                .foregroundColor(Color(white: 0.72))
+                .foregroundColor(palette.text.opacity(0.72))
                 .lineLimit(1)
                 .minimumScaleFactor(0.4)
                 .frame(maxWidth: .infinity, alignment: .trailing)
@@ -80,7 +83,7 @@ struct CalculatorView: View {
 
             Text(engine.liveLine)
                 .font(.system(size: 78, weight: .light))
-                .foregroundColor(.white)
+                .foregroundColor(palette.text)
                 .lineLimit(1)
                 .minimumScaleFactor(0.3)
                 .frame(maxWidth: .infinity, alignment: .trailing)
@@ -89,13 +92,14 @@ struct CalculatorView: View {
             HStack {
                 Spacer()
                 Button {
+                    Haptics.key()
                     engine.backspace()
                 } label: {
                     ZStack {
-                        Circle().fill(Theme.keyNumber)
+                        Circle().fill(palette.keyNumber)
                         Image(systemName: "delete.left")
                             .font(.system(size: 18))
-                            .foregroundColor(.white)
+                            .foregroundColor(palette.keyLabel)
                     }
                     .frame(width: 44, height: 44)
                 }
@@ -111,53 +115,53 @@ struct CalculatorView: View {
     private func keypad(keySize: CGFloat, spacing: CGFloat) -> some View {
         VStack(spacing: spacing) {
             HStack(spacing: spacing) {
-                CalcKey(title: "AC", bg: Theme.keyFunction, fg: .black,
+                CalcKey(title: "AC", fill: palette.keyFunction, label: palette.functionLabel,
                         width: keySize, height: keySize) { engine.clearAll() }
-                CalcKey(title: "±", bg: Theme.keyFunction, fg: .black,
+                CalcKey(title: "±", fill: palette.keyFunction, label: palette.functionLabel,
                         width: keySize, height: keySize) { engine.toggleSign() }
-                CalcKey(title: "%", bg: Theme.keyFunction, fg: .black,
+                CalcKey(title: "%", fill: palette.keyFunction, label: palette.functionLabel,
                         width: keySize, height: keySize) { engine.percent() }
-                CalcKey(title: "÷", bg: Theme.blue, fg: .white,
+                CalcKey(title: "÷", fill: palette.operatorFill, label: .white,
                         width: keySize, height: keySize) { engine.setOp(.div) }
             }
             HStack(spacing: spacing) {
-                CalcKey(title: "7", bg: Theme.keyNumber, fg: .white,
+                CalcKey(title: "7", fill: palette.keyNumber, label: palette.keyLabel,
                         width: keySize, height: keySize) { engine.tapDigit("7") }
-                CalcKey(title: "8", bg: Theme.keyNumber, fg: .white,
+                CalcKey(title: "8", fill: palette.keyNumber, label: palette.keyLabel,
                         width: keySize, height: keySize) { engine.tapDigit("8") }
-                CalcKey(title: "9", bg: Theme.keyNumber, fg: .white,
+                CalcKey(title: "9", fill: palette.keyNumber, label: palette.keyLabel,
                         width: keySize, height: keySize) { engine.tapDigit("9") }
-                CalcKey(title: "×", bg: Theme.blue, fg: .white,
+                CalcKey(title: "×", fill: palette.operatorFill, label: .white,
                         width: keySize, height: keySize) { engine.setOp(.mul) }
             }
             HStack(spacing: spacing) {
-                CalcKey(title: "4", bg: Theme.keyNumber, fg: .white,
+                CalcKey(title: "4", fill: palette.keyNumber, label: palette.keyLabel,
                         width: keySize, height: keySize) { engine.tapDigit("4") }
-                CalcKey(title: "5", bg: Theme.keyNumber, fg: .white,
+                CalcKey(title: "5", fill: palette.keyNumber, label: palette.keyLabel,
                         width: keySize, height: keySize) { engine.tapDigit("5") }
-                CalcKey(title: "6", bg: Theme.keyNumber, fg: .white,
+                CalcKey(title: "6", fill: palette.keyNumber, label: palette.keyLabel,
                         width: keySize, height: keySize) { engine.tapDigit("6") }
-                CalcKey(title: "−", bg: Theme.blue, fg: .white,
+                CalcKey(title: "−", fill: palette.operatorFill, label: .white,
                         width: keySize, height: keySize) { engine.setOp(.sub) }
             }
             HStack(spacing: spacing) {
-                CalcKey(title: "1", bg: Theme.keyNumber, fg: .white,
+                CalcKey(title: "1", fill: palette.keyNumber, label: palette.keyLabel,
                         width: keySize, height: keySize) { engine.tapDigit("1") }
-                CalcKey(title: "2", bg: Theme.keyNumber, fg: .white,
+                CalcKey(title: "2", fill: palette.keyNumber, label: palette.keyLabel,
                         width: keySize, height: keySize) { engine.tapDigit("2") }
-                CalcKey(title: "3", bg: Theme.keyNumber, fg: .white,
+                CalcKey(title: "3", fill: palette.keyNumber, label: palette.keyLabel,
                         width: keySize, height: keySize) { engine.tapDigit("3") }
-                CalcKey(title: "+", bg: Theme.blue, fg: .white,
+                CalcKey(title: "+", fill: palette.operatorFill, label: .white,
                         width: keySize, height: keySize) { engine.setOp(.add) }
             }
             HStack(spacing: spacing) {
-                CalcKey(title: "0", bg: Theme.keyNumber, fg: .white,
+                CalcKey(title: "0", fill: palette.keyNumber, label: palette.keyLabel,
                         width: keySize * 2 + spacing, height: keySize,
                         action: { engine.tapDigit("0") },
                         alignLeading: true)
-                CalcKey(title: ".", bg: Theme.keyNumber, fg: .white,
+                CalcKey(title: ".", fill: palette.keyNumber, label: palette.keyLabel,
                         width: keySize, height: keySize) { engine.tapDigit(".") }
-                CalcKey(title: "=", bg: Theme.blue, fg: .white,
+                CalcKey(title: "=", fill: palette.operatorFill, label: .white,
                         width: keySize, height: keySize,
                         action: tapEquals,
                         longPressMin: engine.setupReady ? 3.0 : 0.5,
@@ -177,6 +181,7 @@ struct CalculatorView: View {
     private func longEquals() {
         if engine.setupReady {
             if !app.hasVault {
+                Haptics.success()
                 app.showingSetup = true
             }
             return
@@ -192,8 +197,8 @@ struct CalculatorView: View {
 
 struct CalcKey: View {
     let title: String
-    let bg: Color
-    let fg: Color
+    let fill: Color
+    let label: Color
     let width: CGFloat
     let height: CGFloat
     let action: () -> Void
@@ -204,24 +209,27 @@ struct CalcKey: View {
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: height / 2, style: .continuous)
-                .fill(bg)
+                .fill(fill)
             if alignLeading {
                 HStack {
                     Text(title)
                         .font(.system(size: height * 0.38, weight: .regular))
-                        .foregroundColor(fg)
+                        .foregroundColor(label)
                         .padding(.leading, height * 0.32)
                     Spacer()
                 }
             } else {
                 Text(title)
                     .font(.system(size: height * 0.38, weight: .regular))
-                    .foregroundColor(fg)
+                    .foregroundColor(label)
             }
         }
         .frame(width: width, height: height)
         .contentShape(RoundedRectangle(cornerRadius: height / 2, style: .continuous))
-        .onTapGesture { action() }
+        .onTapGesture {
+            Haptics.key()
+            action()
+        }
         .onLongPressGesture(minimumDuration: longPressMin ?? 0.6) { onLongPress?() }
     }
 }
@@ -238,7 +246,7 @@ struct HistoryView: View {
             Group {
                 if store.records.isEmpty {
                     Text("暂无记录")
-                        .foregroundColor(Theme.textDim)
+                        .foregroundColor(.secondary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     List {
@@ -249,10 +257,9 @@ struct HistoryView: View {
                                     .foregroundColor(.secondary)
                                 Text(record.result)
                                     .font(.system(size: 24, weight: .light))
-                                    .foregroundColor(.white)
+                                    .foregroundColor(.primary)
                             }
                             .frame(maxWidth: .infinity, alignment: .trailing)
-                            .listRowBackground(Color.black)
                             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                                 Button(role: .destructive) {
                                     store.delete(record)
@@ -275,10 +282,8 @@ struct HistoryView: View {
                         }
                     }
                     .listStyle(.plain)
-                    .scrollContentBackground(.hidden)
                 }
             }
-            .background(Color.black.ignoresSafeArea())
             .navigationTitle("历史记录")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -297,6 +302,5 @@ struct HistoryView: View {
                 Text("清空后无法恢复")
             }
         }
-        .preferredColorScheme(.dark)
     }
 }

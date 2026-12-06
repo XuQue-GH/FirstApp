@@ -1,0 +1,3 @@
+"NSCameraUsageDescription" = "用于在输错密码时记录取用者，以及拍照存入保险箱。";
+"NSMicrophoneUsageDescription" = "录像时录制声音需要。";
+"NSPhotoLibraryAddUsageDescription" = "把照片导出回系统相册时需要。";

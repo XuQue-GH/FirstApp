@@ -16,10 +16,26 @@ struct SettingsView: View {
     @State private var showExport = false
     @State private var showImport = false
     @State private var backupTick = 0
+    @AppStorage("appearance.mode") private var appearanceMode = "system"
 
     var body: some View {
         NavigationStack {
             List {
+                Section {
+                    Picker("外观", selection: $appearanceMode) {
+                        Text("跟随系统").tag("system")
+                        Text("浅色").tag("light")
+                        Text("深色").tag("dark")
+                    }
+                    .pickerStyle(.segmented)
+                    Text("跟随系统最不容易露馅。手动固定后，计算器会在手机的浅色模式里显示深色，旁人一看就不对。")
+                        .font(.system(size: 12))
+                        .foregroundColor(.secondary)
+                } header: {
+                    Text("外观")
+                }
+                .listRowBackground(Color(.secondarySystemBackground))
+
                 Section {
                     Picker("自动上锁", selection: Binding(
                         get: { app.autoLockSeconds },

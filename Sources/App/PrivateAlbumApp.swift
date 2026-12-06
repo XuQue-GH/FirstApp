@@ -17,6 +17,18 @@ struct RootView: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var scheme
+    @AppStorage("appearance.mode") private var appearanceMode = "system"
+
+    /// 手动固定时返回固定值，跟随系统时返回 nil
+    private var overrideScheme: ColorScheme? {
+        switch appearanceMode {
+        case "light": return .light
+        case "dark": return .dark
+        default: return nil
+        }
+    }
+
+    private var resolvedScheme: ColorScheme { overrideScheme ?? scheme }
 
     var body: some View {
         ZStack {
@@ -30,7 +42,8 @@ struct RootView: View {
             }
         }
         .background(Color(.systemBackground).ignoresSafeArea())
-        .palette(scheme)
+        .palette(resolvedScheme)
+        .preferredColorScheme(overrideScheme)
         .onChange(of: scenePhase) { newPhase in
             app.scenePhaseChanged(newPhase)
         }

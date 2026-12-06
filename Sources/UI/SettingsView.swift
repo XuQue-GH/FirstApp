@@ -155,7 +155,12 @@ struct SettingsView: View {
                     HStack {
                         Text("版本")
                         Spacer()
-                        Text("1.0 · PrivateAlbum").foregroundColor(.secondary)
+                        Text("\(Bundle.main.shortVersion) · PrivateAlbum").foregroundColor(.secondary)
+                    }
+                    HStack {
+                        Text("内部版本")
+                        Spacer()
+                        Text(Bundle.main.buildVersion).foregroundColor(.secondary)
                     }
                 } header: {
                     Text("关于")
@@ -422,5 +427,15 @@ struct RecoveryCodeSheet: View {
             contentType: .plainText,
             defaultFilename: "私密相册-恢复码"
         ) { _ in }
+    }
+}
+
+
+extension Bundle {
+    var shortVersion: String {
+        object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
+    }
+    var buildVersion: String {
+        object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"
     }
 }

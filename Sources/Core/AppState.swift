@@ -86,7 +86,10 @@ final class AppState: ObservableObject {
         vault = v
         vaultMode = mode
         obscured = false
-        QuickCaptureStore.shared.importAll(into: v)
+        // 只并进真空间：假密码进去看到的必须还是空的
+        if mode == .real {
+            QuickCaptureStore.shared.importAll(into: v)
+        }
         Haptics.success()
         withAnimation(.easeInOut(duration: 0.18)) {
             stage = .unlocked

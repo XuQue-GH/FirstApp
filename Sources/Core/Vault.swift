@@ -273,6 +273,60 @@ final class Vault: ObservableObject {
         return .added(item)
     }
 
+    /// 加密包导入 / 导出用
+    func rawCipher(for item: VaultItem) -> Data? {
+        try? Data(contentsOf: fileURL(item.id))
+    }
+
+    /// 按名字对齐相册，同名就用本机那份，避免把别的设备的 id 带进来
+    func ensureAlbum(named sourceId: String, from albums: [Album]) -> String {
+        guard let src = albums.first(where: { $0.id == sourceId }) else {
+            return Vault.defaultAlbumId
+        }
+        if let hit = self.albums.first(where: { $0.name == src.name }) {
+            return hit.id
+        }
+        let album = Album(id: UUID().uuidString, name: src.name, createdAt: Date(), coverItemId: nil)
+        self.albums.append(album)
+        persist()
+        return album.id
+    }
+
+    /// 从加密包里还原一条：明文已经有了，这里只负责落盘和建档
+    func importRawData(_ plain: Data, kind: String, albumId: String,
+                       createdAt: Date, hash: String, duration: Double?) -> VaultItem? {
+        let id = UUID().uuidString
+        let cipher = VaultCrypto.encrypt(plain, key: key)
+        guard !cipher.isEmpty,
+              (try? cipher.write(to: fileURL(id), options: [.atomic, .completeFileProtection])) != nil else {
+            return nil
+        }
+
+        var thumbData: Data?
+        if kind == "video" {
+            let fm = FileManager.default
+            try? fm.createDirectory(at: Vault.playbackDir, withIntermediateDirectories: true)
+            let tmp = Vault.playbackDir.appendingPathComponent("import-\(id).mov")
+            if (try? plain.write(to: tmp)) != nil {
+                thumbData = Vault.makeVideoPoster(url: tmp)
+                try? fm.removeItem(at: tmp)
+            }
+        } else {
+            thumbData = Vault.makeThumb(plain, maxSide: 720)
+        }
+        if let thumbData {
+            let tCipher = VaultCrypto.encrypt(thumbData, key: key)
+            try? tCipher.write(to: thumbURL(id), options: [.atomic, .completeFileProtection])
+        }
+
+        let item = VaultItem(id: id, albumId: albumId, kind: kind,
+                             createdAt: createdAt, bytes: plain.count, trashedAt: nil,
+                             hash: hash, duration: duration)
+        items.insert(item, at: 0)
+        persist()
+        return item
+    }
+
     /// 已存在的明文哈希，用于「内容相同就跳过」
     var knownHashes: Set<String> {
         Set(items.compactMap { $0.hash })
@@ -372,6 +426,12 @@ final class Vault: ObservableObject {
 
     var totalSizeText: String {
         ByteCountFormatter.string(fromByteCount: Int64(totalBytes), countStyle: .file)
+    }
+
+    /// 单个相册占用（含回收站里的，跟总占用对得上）
+    func sizeText(for albumId: String) -> String {
+        let bytes = items.filter { $0.albumId == albumId }.reduce(0) { $0 + $1.bytes }
+        return ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
     }
 
     // MARK: 缩略图

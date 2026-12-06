@@ -95,6 +95,20 @@ enum VaultCrypto {
         return try? AES.GCM.open(box, using: key)
     }
 
+    /// 恢复码规则：6–12 位，必须有字母和数字，区分大小写
+    static func isValidRecoveryCode(_ code: String) -> Bool {
+        guard (6...12).contains(code.count) else { return false }
+        var hasLetter = false
+        var hasDigit = false
+        for ch in code {
+            guard ch.isASCII else { return false }
+            if ch.isLetter { hasLetter = true }
+            else if ch.isNumber { hasDigit = true }
+            else { return false }
+        }
+        return hasLetter && hasDigit
+    }
+
     /// 12 位恢复码：大小写字母 + 数字，去掉 0/O/1/l/I
     static func newRecoveryCode() -> String {
         let alphabet = Array("ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789")

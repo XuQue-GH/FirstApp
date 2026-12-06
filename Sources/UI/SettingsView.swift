@@ -13,6 +13,9 @@ struct SettingsView: View {
     @State private var showRemoveDecoy = false
     @State private var showIntruders = false
     @ObservedObject private var intruders = IntruderStore.shared
+    @State private var showExport = false
+    @State private var showImport = false
+    @State private var backupTick = 0
 
     var body: some View {
         NavigationStack {
@@ -93,8 +96,36 @@ struct SettingsView: View {
                         Spacer()
                         Text(vault.totalSizeText).foregroundColor(.secondary)
                     }
+                    ForEach(vault.albums) { album in
+                        HStack {
+                            Text(album.name)
+                            Spacer()
+                            Text(vault.sizeText(for: album.id)).foregroundColor(.secondary)
+                        }
+                        .font(.system(size: 14))
+                    }
                 } header: {
                     Text("存储")
+                } footer: {
+                    Text("回收站里的也算在占用里，30 天后自动清掉。")
+                        .font(.system(size: 12))
+                }
+                .listRowBackground(Color(.secondarySystemBackground))
+
+                Section {
+                    Button("导出加密包") { showExport = true }
+                    Button("导入加密包") { showImport = true }
+                    HStack {
+                        Text("上次备份")
+                        Spacer()
+                        Text(BackupState.summary).foregroundColor(.secondary)
+                    }
+                    .id(backupTick)
+                } header: {
+                    Text("备份与迁移")
+                } footer: {
+                    Text("整库打成一个 .vault 文件，换手机、重装都能导回来。里面同样加密。")
+                        .font(.system(size: 12))
                 }
                 .listRowBackground(Color(.secondarySystemBackground))
 
@@ -113,7 +144,7 @@ struct SettingsView: View {
                     HStack {
                         Text("版本")
                         Spacer()
-                        Text("0.1 · PrivateAlbum").foregroundColor(.secondary)
+                        Text("1.0 · PrivateAlbum").foregroundColor(.secondary)
                     }
                 } header: {
                     Text("其它")
@@ -127,6 +158,12 @@ struct SettingsView: View {
             .background(Color(.systemBackground).ignoresSafeArea())
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.large)
+            .sheet(isPresented: $showExport, onDismiss: { backupTick += 1 }) {
+                ExportPackageView(vault: vault)
+            }
+            .sheet(isPresented: $showImport) {
+                ImportPackageView(vault: vault)
+            }
             .sheet(isPresented: $showChangePin) {
                 ChangePinView()
             }

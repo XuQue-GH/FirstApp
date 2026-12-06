@@ -85,6 +85,7 @@ struct SetupView: View {
     @State private var recoveryCode = ""
     @State private var showExporter = false
     @State private var copied = false
+    @State private var editingCode = false
 
     var body: some View {
         ZStack {
@@ -115,6 +116,9 @@ struct SetupView: View {
             contentType: .plainText,
             defaultFilename: "私密相册-恢复码"
         ) { _ in }
+        .sheet(isPresented: $editingCode) {
+            RecoveryCodeEditor(code: $recoveryCode)
+        }
     }
 
     private var exportText: String {
@@ -180,6 +184,15 @@ struct SetupView: View {
                 .padding(.horizontal, 20)
                 .background(RoundedRectangle(cornerRadius: 14).fill(palette.panel))
                 .textSelection(.enabled)
+
+            Button {
+                editingCode = true
+                Haptics.tap()
+            } label: {
+                Text("换成自己记得住的")
+                    .font(.system(size: 13))
+                    .foregroundColor(Theme.blue)
+            }
 
             HStack(spacing: 12) {
                 Button {
@@ -442,5 +455,43 @@ struct PlainTextDocument: FileDocument {
 
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
         FileWrapper(regularFileWithContents: Data(text.utf8))
+    }
+}
+
+// MARK: - 自定义恢复码
+
+struct RecoveryCodeEditor: View {
+    @Binding var code: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("6–12 位字母 + 数字", text: $draft)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled(true)
+                        .font(.system(size: 18, design: .monospaced))
+                } footer: {
+                    Text("区分大小写，只能用字母和数字，至少要有一个字母和一个数字。")
+                }
+            }
+            .navigationTitle("自定义恢复码")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("用这个") {
+                        code = draft
+                        dismiss()
+                    }
+                    .disabled(!VaultCrypto.isValidRecoveryCode(draft))
+                }
+            }
+            .onAppear { draft = code }
+        }
     }
 }

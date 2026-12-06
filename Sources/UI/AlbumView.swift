@@ -331,6 +331,7 @@ struct AlbumDetailView: View {
     @State private var noticeTitle = "导入结果"
     @State private var dupSkipped = 0
     @State private var exporting = false
+    @State private var suppressTapFor: String?
 
     private let columns = [
         GridItem(.flexible(), spacing: 3),
@@ -349,6 +350,9 @@ struct AlbumDetailView: View {
                 LazyVGrid(columns: columns, spacing: 3) {
                     ForEach(photos) { item in
                         Button {
+                            let pending = suppressTapFor
+                            suppressTapFor = nil
+                            if pending == item.id { return }
                             if selecting {
                                 toggle(item)
                             } else if let idx = photos.firstIndex(of: item) {
@@ -375,25 +379,10 @@ struct AlbumDetailView: View {
                                 }
                         }
                         .buttonStyle(PressScaleStyle(scale: 0.96, dim: 0.16, corner: 4))
-                        .contextMenu {
-                            Button {
-                                if let album { vault.setCover(item, for: album) }
-                            } label: {
-                                Label("设为封面", systemImage: "rectangle.on.rectangle")
-                            }
-                            if let album, album.coverItemId == item.id {
-                                Button {
-                                    vault.clearCover(album)
-                                } label: {
-                                    Label("恢复默认封面", systemImage: "arrow.counterclockwise")
-                                }
-                            }
-                            Button(role: .destructive) {
-                                vault.trash([item])
-                            } label: {
-                                Label("删除", systemImage: "trash")
-                            }
-                        }
+                        .simultaneousGesture(
+                            LongPressGesture(minimumDuration: 0.4)
+                                .onEnded { _ in enterSelection(item) }
+                        )
                     }
                 }
                 .padding(.horizontal, 3)
@@ -505,11 +494,35 @@ struct AlbumDetailView: View {
     }
 
     private var selectionBar: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             Text("已选 \(selected.count) 张")
                 .font(.system(size: 14))
                 .foregroundColor(.primary)
+                .lineLimit(1)
             Spacer()
+            if selected.count == 1,
+               let only = photos.first(where: { selected.contains($0.id) }),
+               let album {
+                Menu {
+                    Button {
+                        Haptics.success()
+                        vault.setCover(only, for: album)
+                    } label: {
+                        Label("设为封面", systemImage: "rectangle.on.rectangle")
+                    }
+                    if album.coverItemId == only.id {
+                        Button {
+                            vault.clearCover(album)
+                        } label: {
+                            Label("恢复默认封面", systemImage: "arrow.counterclockwise")
+                        }
+                    }
+                } label: {
+                    Image(systemName: "rectangle.on.rectangle")
+                        .font(.system(size: 15))
+                }
+                .accessibilityLabel("封面")
+            }
             Button {
                 Haptics.selection()
                 if selected.count == photos.count && !photos.isEmpty {
@@ -564,6 +577,20 @@ struct AlbumDetailView: View {
             }
             .padding(28)
             .background(RoundedRectangle(cornerRadius: 16).fill(Color(.tertiarySystemBackground)))
+        }
+    }
+
+    /// 长按格子：直接进多选并选中它，不再弹菜单
+    private func enterSelection(_ item: VaultItem) {
+        Haptics.selection()
+        suppressTapFor = item.id
+        if selecting {
+            toggle(item)
+        } else {
+            withAnimation(.spring(response: 0.34, dampingFraction: 0.88)) {
+                selecting = true
+                selected = [item.id]
+            }
         }
     }
 

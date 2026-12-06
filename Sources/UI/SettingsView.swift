@@ -86,7 +86,7 @@ struct SettingsView: View {
                     HStack {
                         Text("已加密照片")
                         Spacer()
-                        Text("\(vault.items.count) 张").foregroundColor(Theme.textDim)
+                        Text("\(vault.liveItems.count) 张").foregroundColor(Theme.textDim)
                     }
                     HStack {
                         Text("占用空间")

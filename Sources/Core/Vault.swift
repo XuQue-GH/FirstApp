@@ -3,11 +3,26 @@ import UIKit
 import ImageIO
 import CryptoKit
 
+struct Album: Codable, Identifiable, Equatable {
+    var id: String
+    var name: String
+    var createdAt: Date
+    var coverItemId: String?
+}
+
 struct VaultItem: Codable, Identifiable, Equatable {
     var id: String
+    var albumId: String
     var kind: String        // "photo"
     var createdAt: Date
     var bytes: Int
+    var trashedAt: Date?
+}
+
+struct VaultManifest: Codable {
+    var version: Int
+    var albums: [Album]
+    var items: [VaultItem]
 }
 
 /// 一个独立空间：真空间或第二空间，各自一把数据密钥、各自一个目录
@@ -16,7 +31,11 @@ final class Vault: ObservableObject {
     private(set) var key: SymmetricKey
     let root: URL
 
+    @Published private(set) var albums: [Album] = []
     @Published private(set) var items: [VaultItem] = []
+
+    static let defaultAlbumId = "photos"
+    static let defaultAlbumName = "照片"
 
     // MARK: 位置
 
@@ -43,7 +62,7 @@ final class Vault: ObservableObject {
         self.root = (mode == .real) ? Vault.realRoot : Vault.decoyRoot
     }
 
-    // MARK: 打开 / 关闭
+    // MARK: 打开
 
     func open() {
         let fm = FileManager.default
@@ -51,30 +70,128 @@ final class Vault: ObservableObject {
         try? fm.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: root.path)
         VaultHeaderStore.shared.excludeFromBackup(root)
         loadManifest()
+        purgeExpiredTrash()
     }
 
     func close() {
         items = []
+        albums = []
     }
 
     // MARK: 清单
 
     private var manifestURL: URL { root.appendingPathComponent("manifest.enc") }
 
+    private struct LegacyItem: Codable {
+        var id: String
+        var kind: String
+        var createdAt: Date
+        var bytes: Int
+    }
+
     private func loadManifest() {
         guard let cipher = try? Data(contentsOf: manifestURL),
-              let plain = VaultCrypto.decrypt(cipher, key: key),
-              let list = try? JSONDecoder().decode([VaultItem].self, from: plain) else {
+              let plain = VaultCrypto.decrypt(cipher, key: key) else {
+            albums = [Album(id: Vault.defaultAlbumId, name: Vault.defaultAlbumName, createdAt: Date(), coverItemId: nil)]
             items = []
             return
         }
-        items = list.sorted { $0.createdAt > $1.createdAt }
+
+        if let manifest = try? JSONDecoder().decode(VaultManifest.self, from: plain) {
+            albums = manifest.albums
+            items = manifest.items.sorted { $0.createdAt > $1.createdAt }
+            if albums.isEmpty {
+                albums = [Album(id: Vault.defaultAlbumId, name: Vault.defaultAlbumName, createdAt: Date(), coverItemId: nil)]
+            }
+            return
+        }
+
+        // 0.2 及以前的扁平列表，迁移到默认相册
+        if let legacy = try? JSONDecoder().decode([LegacyItem].self, from: plain) {
+            let defaultAlbum = Album(id: Vault.defaultAlbumId, name: Vault.defaultAlbumName, createdAt: Date(), coverItemId: nil)
+            albums = [defaultAlbum]
+            items = legacy.map {
+                VaultItem(id: $0.id, albumId: Vault.defaultAlbumId, kind: $0.kind,
+                          createdAt: $0.createdAt, bytes: $0.bytes, trashedAt: nil)
+            }.sorted { $0.createdAt > $1.createdAt }
+            persist()
+            return
+        }
+
+        albums = [Album(id: Vault.defaultAlbumId, name: Vault.defaultAlbumName, createdAt: Date(), coverItemId: nil)]
+        items = []
     }
 
     private func persist() {
-        guard let plain = try? JSONEncoder().encode(items) else { return }
+        let manifest = VaultManifest(version: 2, albums: albums, items: items)
+        guard let plain = try? JSONEncoder().encode(manifest) else { return }
         let cipher = VaultCrypto.encrypt(plain, key: key)
         try? cipher.write(to: manifestURL, options: [.atomic, .completeFileProtection])
+    }
+
+    // MARK: 查询
+
+    var liveItems: [VaultItem] { items.filter { $0.trashedAt == nil } }
+    var trashedItems: [VaultItem] { items.filter { $0.trashedAt != nil } }
+
+    func items(in albumId: String) -> [VaultItem] {
+        items.filter { $0.albumId == albumId && $0.trashedAt == nil }
+    }
+
+    func count(in albumId: String) -> Int {
+        items(in: albumId).count
+    }
+
+    func album(_ id: String) -> Album? {
+        albums.first { $0.id == id }
+    }
+
+    // MARK: 相册
+
+    @discardableResult
+    func addAlbum(name: String) -> Album {
+        let album = Album(id: UUID().uuidString, name: name, createdAt: Date(), coverItemId: nil)
+        albums.append(album)
+        persist()
+        return album
+    }
+
+    func rename(_ album: Album, to name: String) {
+        guard let idx = albums.firstIndex(where: { $0.id == album.id }) else { return }
+        albums[idx].name = name
+        persist()
+    }
+
+    /// 删除相册：里面的照片进回收站
+    func deleteAlbum(_ album: Album) {
+        guard album.id != Vault.defaultAlbumId else { return }
+        let now = Date()
+        for idx in items.indices where items[idx].albumId == album.id && items[idx].trashedAt == nil {
+            items[idx].trashedAt = now
+        }
+        albums.removeAll { $0.id == album.id }
+        persist()
+    }
+
+    func setCover(_ item: VaultItem, for album: Album) {
+        guard let idx = albums.firstIndex(where: { $0.id == album.id }) else { return }
+        albums[idx].coverItemId = item.id
+        persist()
+    }
+
+    func clearCover(_ album: Album) {
+        guard let idx = albums.firstIndex(where: { $0.id == album.id }) else { return }
+        albums[idx].coverItemId = nil
+        persist()
+    }
+
+    /// 封面被删掉时自动回退到最新一张
+    func coverItem(for album: Album) -> VaultItem? {
+        let list = items(in: album.id)
+        if let id = album.coverItemId, let hit = list.first(where: { $0.id == id }) {
+            return hit
+        }
+        return list.first
     }
 
     // MARK: 文件路径
@@ -82,10 +199,10 @@ final class Vault: ObservableObject {
     private func fileURL(_ id: String) -> URL { root.appendingPathComponent("\(id).bin") }
     private func thumbURL(_ id: String) -> URL { root.appendingPathComponent("\(id).thumb") }
 
-    // MARK: 增删
+    // MARK: 增删改
 
     @discardableResult
-    func addPhoto(data: Data) -> VaultItem? {
+    func addPhoto(data: Data, albumId: String? = nil) -> VaultItem? {
         guard !data.isEmpty, UIImage(data: data) != nil else { return nil }
         let id = UUID().uuidString
         let cipher = VaultCrypto.encrypt(data, key: key)
@@ -99,17 +216,66 @@ final class Vault: ObservableObject {
             let tCipher = VaultCrypto.encrypt(thumb, key: key)
             try? tCipher.write(to: thumbURL(id), options: [.atomic, .completeFileProtection])
         }
-        let item = VaultItem(id: id, kind: "photo", createdAt: Date(), bytes: data.count)
+        let target = albumId ?? Vault.defaultAlbumId
+        let item = VaultItem(id: id, albumId: target, kind: "photo",
+                             createdAt: Date(), bytes: data.count, trashedAt: nil)
         items.insert(item, at: 0)
         persist()
         return item
     }
 
-    func delete(_ item: VaultItem) {
-        try? FileManager.default.removeItem(at: fileURL(item.id))
-        try? FileManager.default.removeItem(at: thumbURL(item.id))
-        items.removeAll { $0.id == item.id }
+    func move(_ list: [VaultItem], to albumId: String) {
+        let ids = Set(list.map { $0.id })
+        for idx in items.indices where ids.contains(items[idx].id) {
+            items[idx].albumId = albumId
+        }
         persist()
+    }
+
+    /// 进回收站
+    func trash(_ list: [VaultItem]) {
+        let ids = Set(list.map { $0.id })
+        let now = Date()
+        for idx in items.indices where ids.contains(items[idx].id) {
+            items[idx].trashedAt = now
+        }
+        persist()
+    }
+
+    func restore(_ list: [VaultItem]) {
+        let ids = Set(list.map { $0.id })
+        for idx in items.indices where ids.contains(items[idx].id) {
+            items[idx].trashedAt = nil
+        }
+        persist()
+    }
+
+    /// 彻底删除
+    func deleteForever(_ list: [VaultItem]) {
+        for item in list {
+            try? FileManager.default.removeItem(at: fileURL(item.id))
+            try? FileManager.default.removeItem(at: thumbURL(item.id))
+            ThumbCache.shared.evict(item.id)
+        }
+        let ids = Set(list.map { $0.id })
+        items.removeAll { ids.contains($0.id) }
+        persist()
+    }
+
+    /// 回收站里超过 30 天的自动清掉
+    func purgeExpiredTrash() {
+        let cutoff = Date().addingTimeInterval(-30 * 24 * 3600)
+        let expired = items.filter { item in
+            if let t = item.trashedAt { return t < cutoff }
+            return false
+        }
+        if !expired.isEmpty {
+            deleteForever(expired)
+        }
+    }
+
+    func emptyTrash() {
+        deleteForever(trashedItems)
     }
 
     // MARK: 读取
@@ -129,7 +295,6 @@ final class Vault: ObservableObject {
         return image(for: item)
     }
 
-    /// 大图查看用，解密后按需降采样，避免一次吃掉几十兆内存
     func displayImage(for item: VaultItem, maxSide: CGFloat = 2400) -> UIImage? {
         guard let cipher = try? Data(contentsOf: fileURL(item.id)),
               let plain = VaultCrypto.decrypt(cipher, key: key) else { return nil }
@@ -148,7 +313,7 @@ final class Vault: ObservableObject {
     }
 
     var totalBytes: Int {
-        items.reduce(0) { $0 + $1.bytes }
+        liveItems.reduce(0) { $0 + $1.bytes }
     }
 
     var totalSizeText: String {

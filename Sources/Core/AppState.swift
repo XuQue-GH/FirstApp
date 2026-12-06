@@ -1,0 +1,235 @@
+import Foundation
+import SwiftUI
+import CryptoKit
+
+enum VaultMode: String {
+    case real
+    case decoy
+}
+
+enum Stage: Equatable {
+    case calculator
+    case unlocked
+}
+
+@MainActor
+final class AppState: ObservableObject {
+    @Published var stage: Stage = .calculator
+    @Published var obscured = false
+    @Published var showingSetup = false
+    @Published var showingRecovery = false
+    @Published var vault: Vault?
+    @Published var vaultMode: VaultMode = .real
+    @Published var autoLockSeconds: Double = 10
+
+    private var failedAttempts = 0
+    private var lockedUntil: Date?
+    private var leftAt: Date?
+
+    init() {
+        let saved = UserDefaults.standard.double(forKey: "autoLockSeconds")
+        autoLockSeconds = saved > 0 ? saved : 10
+        Vault.ensureDirs()
+    }
+
+    // MARK: 是否有保险箱
+
+    var hasVault: Bool {
+        VaultHeaderStore.shared.load() != nil
+    }
+
+    // MARK: 上锁 / 解锁
+
+    func lock() {
+        vault?.close()
+        vault = nil
+        if stage != .calculator {
+            withAnimation(.easeInOut(duration: 0.18)) {
+                stage = .calculator
+            }
+        }
+    }
+
+    func attemptUnlock(_ code: String) {
+        if let until = lockedUntil, until > Date() { return }
+        guard let header = VaultHeaderStore.shared.load() else { return }
+
+        if let key = VaultCrypto.unwrap(header.real, password: code) {
+            resetFailures()
+            openVault(key: key, mode: .real)
+            return
+        }
+        if let slot = header.decoy, let key = VaultCrypto.unwrap(slot, password: code) {
+            resetFailures()
+            openVault(key: key, mode: .decoy)
+            return
+        }
+        registerFailure()
+    }
+
+    func unlockWithRecoveredKey(_ key: SymmetricKey) {
+        resetFailures()
+        openVault(key: key, mode: .real)
+    }
+
+    private func openVault(key: SymmetricKey, mode: VaultMode) {
+        let v = Vault(mode: mode, key: key)
+        v.open()
+        vault = v
+        vaultMode = mode
+        withAnimation(.easeInOut(duration: 0.18)) {
+            stage = .unlocked
+        }
+    }
+
+    private func registerFailure() {
+        failedAttempts += 1
+        if failedAttempts == 3 {
+            showingRecovery = true
+        }
+        if failedAttempts >= 5 {
+            lockedUntil = Date().addingTimeInterval(30)
+            failedAttempts = 0
+        }
+    }
+
+    func resetFailures() {
+        failedAttempts = 0
+        lockedUntil = nil
+    }
+
+    var isLockedOut: Bool {
+        if let until = lockedUntil, until > Date() { return true }
+        return false
+    }
+
+    // MARK: 初始化完成
+
+    func completeSetup(password: String, recoveryCode: String) {
+        let key = VaultCrypto.newMasterKey()
+        let header = VaultHeader(
+            version: 1,
+            real: VaultCrypto.wrap(key, password: password),
+            decoy: nil,
+            recovery: VaultCrypto.wrap(key, password: recoveryCode),
+            decoyKeySealed: nil
+        )
+        VaultHeaderStore.shared.save(header)
+        Vault.ensureDirs()
+        showingSetup = false
+        openVault(key: key, mode: .real)
+    }
+
+    // MARK: 场景切换
+
+    func scenePhaseChanged(_ phase: ScenePhase) {
+        switch phase {
+        case .active:
+            // 先判断要不要锁，再撤掉遮罩，避免相册闪一帧
+            if stage == .unlocked, let t = leftAt, Date().timeIntervalSince(t) >= autoLockSeconds {
+                lock()
+            }
+            obscured = false
+            leftAt = nil
+        case .inactive, .background:
+            obscured = true
+            if leftAt == nil { leftAt = Date() }
+        @unknown default:
+            break
+        }
+    }
+
+    func screenshotDetected() {
+        if stage == .unlocked { lock() }
+    }
+
+    // MARK: 密码管理
+
+    /// 校验当前空间的密码是否正确（不改）
+    func verifyCurrentPassword(_ code: String) -> Bool {
+        guard let header = VaultHeaderStore.shared.load() else { return false }
+        if vaultMode == .real {
+            return VaultCrypto.unwrap(header.real, password: code) != nil
+        }
+        guard let slot = header.decoy else { return false }
+        return VaultCrypto.unwrap(slot, password: code) != nil
+    }
+
+    /// 修改当前空间的 6 位密码
+    func changePassword(current: String, new: String) -> Bool {
+        guard let header = VaultHeaderStore.shared.load(), let v = vault else { return false }
+        var updated = header
+        if vaultMode == .real {
+            guard VaultCrypto.unwrap(header.real, password: current) != nil else { return false }
+            updated.real = VaultCrypto.wrap(v.key, password: new)
+        } else {
+            guard let slot = header.decoy, VaultCrypto.unwrap(slot, password: current) != nil else { return false }
+            updated.decoy = VaultCrypto.wrap(v.key, password: new)
+        }
+        VaultHeaderStore.shared.save(updated)
+        return true
+    }
+
+    /// 设置或修改假密码（只在真空间里做）
+    func setDecoyPassword(_ code: String) -> Bool {
+        guard let header = VaultHeaderStore.shared.load(), let v = vault, vaultMode == .real else { return false }
+        // 不能和主密码相同
+        if VaultCrypto.unwrap(header.real, password: code) != nil { return false }
+
+        var updated = header
+        let decoyKey: SymmetricKey
+        if let sealedData = header.decoyKeySealed,
+           let raw = VaultCrypto.decrypt(sealedData, key: v.key),
+           raw.count == 32 {
+            decoyKey = SymmetricKey(data: raw)
+        } else {
+            decoyKey = VaultCrypto.newMasterKey()
+        }
+        let rawKey = decoyKey.withUnsafeBytes { Data($0) }
+        updated.decoy = VaultCrypto.wrap(decoyKey, password: code)
+        updated.decoyKeySealed = VaultCrypto.encrypt(rawKey, key: v.key)
+        VaultHeaderStore.shared.save(updated)
+        Vault.ensureDirs()
+        return true
+    }
+
+    func removeDecoy() {
+        guard let header = VaultHeaderStore.shared.load() else { return }
+        var updated = header
+        updated.decoy = nil
+        VaultHeaderStore.shared.save(updated)
+    }
+
+    var hasDecoy: Bool {
+        VaultHeaderStore.shared.load()?.decoy != nil
+    }
+
+    func regenerateRecoveryCode() -> String {
+        let code = VaultCrypto.newRecoveryCode()
+        guard let header = VaultHeaderStore.shared.load(), let v = vault else { return code }
+        var updated = header
+        updated.recovery = VaultCrypto.wrap(v.key, password: code)
+        VaultHeaderStore.shared.save(updated)
+        return code
+    }
+
+    func verifyRecoveryCode(_ code: String) -> SymmetricKey? {
+        guard let header = VaultHeaderStore.shared.load(), let slot = header.recovery else { return nil }
+        return VaultCrypto.unwrap(slot, password: code)
+    }
+
+    /// 用恢复码重设主密码
+    func resetRealPassword(key: SymmetricKey, new: String) {
+        guard let header = VaultHeaderStore.shared.load() else { return }
+        var updated = header
+        updated.real = VaultCrypto.wrap(key, password: new)
+        VaultHeaderStore.shared.save(updated)
+    }
+
+    // MARK: 自动上锁设置
+
+    func setAutoLock(_ seconds: Double) {
+        autoLockSeconds = seconds
+        UserDefaults.standard.set(seconds, forKey: "autoLockSeconds")
+    }
+}

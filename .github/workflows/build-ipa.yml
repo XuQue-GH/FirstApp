@@ -7,9 +7,14 @@ on:
 
 jobs:
   build:
-    runs-on: macos-13
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          sw_vers
 
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -21,8 +26,8 @@ jobs:
         run: |
           set -e
           xcodebuild \
-            -project FirstApp.xcodeproj \
-            -scheme FirstApp \
+            -project PrivateAlbum.xcodeproj \
+            -scheme PrivateAlbum \
             -configuration Release \
             -sdk iphoneos \
             -derivedDataPath build \
@@ -34,16 +39,17 @@ jobs:
       - name: Package into IPA
         run: |
           set -e
-          APP="build/Build/Products/Release-iphoneos/FirstApp.app"
+          APP="build/Build/Products/Release-iphoneos/PrivateAlbum.app"
           ls -la "$APP"
           rm -rf Payload
           mkdir -p Payload
           cp -R "$APP" Payload/
-          zip -qry FirstApp-unsigned.ipa Payload
+          zip -qry PrivateAlbum-unsigned.ipa Payload
+          ls -la PrivateAlbum-unsigned.ipa
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: FirstApp-unsigned-ipa
-          path: FirstApp-unsigned.ipa
+          name: PrivateAlbum-unsigned-ipa
+          path: PrivateAlbum-unsigned.ipa
           if-no-files-found: error

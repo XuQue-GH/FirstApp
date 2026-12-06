@@ -1,12 +1,12 @@
-name: FirstApp
+name: PrivateAlbum
 options:
-  bundleIdPrefix: com.xuque
+  bundleIdPrefix: com.personal
   deploymentTarget:
     iOS: "16.0"
   createIntermediateGroups: true
 
 targets:
-  FirstApp:
+  PrivateAlbum:
     type: application
     platform: iOS
     sources:
@@ -16,17 +16,18 @@ targets:
     info:
       path: Sources/Info.plist
       properties:
-        CFBundleDisplayName: 待办清单
-        CFBundleShortVersionString: "1.0"
+        CFBundleDisplayName: 计算器
+        CFBundleShortVersionString: "0.1"
         CFBundleVersion: "1"
         UILaunchScreen: {}
-        UIStatusBarStyle: UIStatusBarStyleDefault
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
+        UIUserInterfaceStyle: Dark
+        ITSAppUsesNonExemptEncryption: false
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.xuque.firstapp
-        MARKETING_VERSION: "1.0"
+        PRODUCT_BUNDLE_IDENTIFIER: com.personal.privatealbum
+        MARKETING_VERSION: "0.1"
         CURRENT_PROJECT_VERSION: "1"
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "5.0"
@@ -34,3 +35,5 @@ targets:
         CODE_SIGNING_REQUIRED: "NO"
         CODE_SIGNING_ALLOWED: "NO"
         ENABLE_BITCODE: "NO"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        IPHONEOS_DEPLOYMENT_TARGET: "16.0"

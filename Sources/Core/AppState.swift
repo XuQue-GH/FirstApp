@@ -46,6 +46,7 @@ final class AppState: ObservableObject {
     // MARK: 上锁 / 解锁
 
     func lock() {
+        Vault.clearTempPlayback()
         vault?.close()
         vault = nil
         if stage != .calculator {
@@ -82,6 +83,7 @@ final class AppState: ObservableObject {
         v.open()
         vault = v
         vaultMode = mode
+        Haptics.success()
         withAnimation(.easeInOut(duration: 0.18)) {
             stage = .unlocked
         }

@@ -126,7 +126,7 @@ final class Vault: ObservableObject {
     }
 
     private func persist() {
-        let manifest = VaultManifest(version: 2, albums: albums, items: items)
+        let manifest = VaultManifest(version: 3, albums: albums, items: items)
         guard let plain = try? JSONEncoder().encode(manifest) else { return }
         let cipher = VaultCrypto.encrypt(plain, key: key)
         try? cipher.write(to: manifestURL, options: [.atomic, .completeFileProtection])
@@ -274,6 +274,11 @@ final class Vault: ObservableObject {
     }
 
     /// 加密包导入 / 导出用
+    func plaintext(for item: VaultItem) -> Data? {
+        guard let cipher = rawCipher(for: item) else { return nil }
+        return VaultCrypto.decrypt(cipher, key: key)
+    }
+
     func rawCipher(for item: VaultItem) -> Data? {
         try? Data(contentsOf: fileURL(item.id))
     }

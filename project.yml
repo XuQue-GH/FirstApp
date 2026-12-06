@@ -17,9 +17,10 @@ targets:
       path: Sources/Info.plist
       properties:
         CFBundleDisplayName: 计算器
-        CFBundleShortVersionString: "0.3"
-        CFBundleVersion: "3"
+        CFBundleShortVersionString: "1.0"
+        CFBundleVersion: "10"
         NSCameraUsageDescription: 用于在输错密码时记录取用者，以及直接拍照存入保险箱。
+        NSPhotoLibraryAddUsageDescription: 把照片导出回系统相册时需要。
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait

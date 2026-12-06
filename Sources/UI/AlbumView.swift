@@ -41,6 +41,7 @@ struct AlbumListView: View {
     @State private var showIntruders = false
     @State private var prompt: AlbumPrompt?
     @State private var promptText = ""
+    @State private var showBackup = false
 
     private let columns = [
         GridItem(.flexible(), spacing: 12),
@@ -65,6 +66,9 @@ struct AlbumListView: View {
 
                 ScrollView {
                     VStack(spacing: 12) {
+                        if vault.liveItems.count > 0 && BackupState.needsReminder {
+                            backupHint
+                        }
                         if !intruders.items.isEmpty {
                             intruderEntry
                         }
@@ -124,6 +128,9 @@ struct AlbumListView: View {
             }
             .navigationTitle("私密相册")
             .navigationBarTitleDisplayMode(.large)
+            .sheet(isPresented: $showBackup) {
+                ExportPackageView(vault: vault)
+            }
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Menu {
@@ -187,6 +194,30 @@ struct AlbumListView: View {
             }
         }
         prompt = nil
+    }
+
+    private var backupHint: some View {
+        Button {
+            showBackup = true
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "externaldrive.badge.exclamationmark")
+                    .font(.system(size: 15))
+                    .foregroundColor(.orange)
+                Text(BackupState.lastExportAt == nil ? "还没备份过，导出一个加密包吧" : "距上次备份已超过 60 天")
+                    .font(.system(size: 14))
+                    .foregroundColor(.primary)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(.secondary)
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 46)
+            .background(RoundedRectangle(cornerRadius: 12).fill(Color(.secondarySystemBackground)))
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 16)
     }
 
     private var intruderEntry: some View {
@@ -295,7 +326,9 @@ struct AlbumDetailView: View {
     @State private var confirmDelete = false
     @State private var importFailures: [PhotosPickerItem] = []
     @State private var importNotice: String?
+    @State private var noticeTitle = "导入结果"
     @State private var dupSkipped = 0
+    @State private var exporting = false
 
     private let columns = [
         GridItem(.flexible(), spacing: 3),
@@ -336,6 +369,13 @@ struct AlbumDetailView: View {
                                 if let album { vault.setCover(item, for: album) }
                             } label: {
                                 Label("设为封面", systemImage: "rectangle.on.rectangle")
+                            }
+                            if let album, album.coverItemId == item.id {
+                                Button {
+                                    vault.clearCover(album)
+                                } label: {
+                                    Label("恢复默认封面", systemImage: "arrow.counterclockwise")
+                                }
                             }
                             Button(role: .destructive) {
                                 vault.trash([item])
@@ -435,7 +475,7 @@ struct AlbumDetailView: View {
                 selecting = false
             }
         }
-        .alert("导入结果", isPresented: Binding(
+        .alert(noticeTitle, isPresented: Binding(
             get: { importNotice != nil },
             set: { if !$0 { importNotice = nil } }
         )) {
@@ -475,6 +515,17 @@ struct AlbumDetailView: View {
             }
             .disabled(selected.isEmpty)
             Button {
+                exportSelected()
+            } label: {
+                if exporting {
+                    ProgressView()
+                } else {
+                    Label("导出", systemImage: "square.and.arrow.down")
+                        .font(.system(size: 14))
+                }
+            }
+            .disabled(selected.isEmpty || exporting)
+            Button {
                 confirmDelete = true
             } label: {
                 Label("删除", systemImage: "trash")
@@ -503,6 +554,7 @@ struct AlbumDetailView: View {
     }
 
     private func toggle(_ item: VaultItem) {
+        Haptics.selection()
         if selected.contains(item.id) {
             selected.remove(item.id)
         } else {
@@ -567,6 +619,26 @@ struct AlbumDetailView: View {
         if !failed.isEmpty { parts.append("失败 \(failed.count) 个") }
         importNotice = parts.isEmpty ? "没有可导入的内容" : parts.joined(separator: "，")
         if imported > 0 { Haptics.success() } else if !failed.isEmpty { Haptics.error() }
+    }
+
+    @MainActor
+    private func exportSelected() {
+        let picked = photos.filter { selected.contains($0.id) }
+        guard !picked.isEmpty else { return }
+        exporting = true
+        Task { @MainActor in
+            let outcome = await PhotoExporter.save(items: picked, vault: vault)
+            exporting = false
+            noticeTitle = "导出"
+            importNotice = PhotoExporter.message(outcome)
+            if case .saved = outcome {
+                Haptics.success()
+                selected.removeAll()
+                selecting = false
+            } else {
+                Haptics.warning()
+            }
+        }
     }
 
     @MainActor

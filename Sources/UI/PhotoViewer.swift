@@ -18,6 +18,8 @@ struct PhotoViewer: View {
     @EnvironmentObject private var app: AppState
     @State private var index: Int
     @State private var showDeleteConfirm = false
+    @State private var exportMessage: String?
+    @State private var exporting = false
 
     init(vault: Vault, items: [VaultItem], startIndex: Int, onDelete: @escaping (VaultItem) -> Void) {
         self.vault = vault
@@ -68,6 +70,21 @@ struct PhotoViewer: View {
                         .foregroundColor(.white.opacity(0.8))
                     Spacer()
                     Button {
+                        exportCurrent()
+                    } label: {
+                        Group {
+                            if exporting {
+                                ProgressView().tint(.white)
+                            } else {
+                                Image(systemName: "square.and.arrow.down")
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundColor(.white)
+                            }
+                        }
+                        .frame(width: 38, height: 38)
+                        .background(Circle().fill(Color.black.opacity(0.45)))
+                    }
+                    Button {
                         showDeleteConfirm = true
                     } label: {
                         Image(systemName: "trash")
@@ -91,6 +108,14 @@ struct PhotoViewer: View {
         .onDisappear {
             Vault.clearTempPlayback()
         }
+        .alert("导出", isPresented: Binding(
+            get: { exportMessage != nil },
+            set: { if !$0 { exportMessage = nil } }
+        )) {
+            Button("好", role: .cancel) { exportMessage = nil }
+        } message: {
+            Text(exportMessage ?? "")
+        }
         .confirmationDialog(currentKind == "video" ? "删除这段视频？" : "删除这张照片？",
                             isPresented: $showDeleteConfirm, titleVisibility: .visible) {
             Button("删除", role: .destructive) {
@@ -101,6 +126,18 @@ struct PhotoViewer: View {
             Button("取消", role: .cancel) { }
         } message: {
             Text("会先放进回收站。")
+        }
+    }
+
+    private func exportCurrent() {
+        guard index < items.count, !exporting else { return }
+        exporting = true
+        let item = items[index]
+        Task { @MainActor in
+            let outcome = await PhotoExporter.save(items: [item], vault: vault)
+            exportMessage = PhotoExporter.message(outcome)
+            exporting = false
+            if case .saved = outcome { Haptics.success() } else { Haptics.warning() }
         }
     }
 }

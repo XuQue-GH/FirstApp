@@ -278,20 +278,23 @@ struct AlbumCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 14).fill(Color(.tertiarySystemBackground))
-                if let cover {
-                    Image(uiImage: cover)
-                        .resizable()
-                        .scaledToFill()
-                } else {
-                    Image(systemName: "photo.on.rectangle.angled")
-                        .font(.system(size: 30, weight: .ultraLight))
-                        .foregroundColor(Color(white: 0.32))
+            Color.clear
+                .aspectRatio(1, contentMode: .fit)
+                .overlay {
+                    ZStack {
+                        Rectangle().fill(Color(.tertiarySystemBackground))
+                        if let cover {
+                            Image(uiImage: cover)
+                                .resizable()
+                                .scaledToFill()
+                        } else {
+                            Image(systemName: "photo.on.rectangle.angled")
+                                .font(.system(size: 30, weight: .ultraLight))
+                                .foregroundColor(Color(white: 0.32))
+                        }
+                    }
                 }
-            }
-            .aspectRatio(1, contentMode: .fit)
-            .clipShape(RoundedRectangle(cornerRadius: 14))
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
 
             Text(album.name)
                 .font(.system(size: 15, weight: .medium))
@@ -321,7 +324,6 @@ struct AlbumDetailView: View {
     @State private var viewerTarget: ViewerTarget?
     @State private var selecting = false
     @State private var selected = Set<String>()
-    @State private var showCamera = false
     @State private var showMove = false
     @State private var confirmDelete = false
     @State private var importFailures: [PhotosPickerItem] = []
@@ -427,11 +429,6 @@ struct AlbumDetailView: View {
                 } else {
                     Menu {
                         Button {
-                            showCamera = true
-                        } label: {
-                            Label("拍照", systemImage: "camera")
-                        }
-                        Button {
                             selecting = true
                         } label: {
                             Label("选择照片", systemImage: "checkmark.circle")
@@ -456,11 +453,6 @@ struct AlbumDetailView: View {
             let batch = newValue
             pickerItems = []
             Task { await importPhotos(batch) }
-        }
-        .fullScreenCover(isPresented: $showCamera) {
-            CameraPickerView { data in
-                _ = vault.addPhoto(data: data, albumId: albumId)
-            }
         }
         .fullScreenCover(item: $viewerTarget) { target in
             PhotoViewer(vault: vault, items: photos, startIndex: target.index) { item in
@@ -502,11 +494,22 @@ struct AlbumDetailView: View {
     }
 
     private var selectionBar: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 12) {
             Text("已选 \(selected.count) 张")
                 .font(.system(size: 14))
                 .foregroundColor(.primary)
             Spacer()
+            Button {
+                Haptics.selection()
+                if selected.count == photos.count && !photos.isEmpty {
+                    selected.removeAll()
+                } else {
+                    selected = Set(photos.map { $0.id })
+                }
+            } label: {
+                Text(selected.count == photos.count && !photos.isEmpty ? "取消全选" : "全选")
+                    .font(.system(size: 14))
+            }
             Button {
                 showMove = true
             } label: {
@@ -770,16 +773,19 @@ struct ThumbCell: View {
     @State private var image: UIImage?
 
     var body: some View {
-        ZStack {
-            Rectangle().fill(Color(.tertiarySystemBackground))
-            if let image {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFill()
+        Color.clear
+            .aspectRatio(1, contentMode: .fit)
+            .overlay {
+                ZStack {
+                    Rectangle().fill(Color(.tertiarySystemBackground))
+                    if let image {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFill()
+                    }
+                }
             }
-        }
-        .aspectRatio(1, contentMode: .fit)
-        .clipped()
+            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
         .overlay(alignment: .bottomLeading) {
             if item.kind == "video" {
                 HStack(spacing: 3) {

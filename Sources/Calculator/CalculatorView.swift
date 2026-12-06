@@ -31,6 +31,9 @@ struct CalculatorView: View {
         .sheet(isPresented: $showingHistory) {
             HistoryView(store: history)
         }
+        .fullScreenCover(isPresented: $app.showingCapture) {
+            CaptureView()
+        }
         .onAppear { Haptics.prepare() }
     }
 
@@ -122,7 +125,10 @@ struct CalculatorView: View {
                 CalcKey(title: "%", fill: palette.keyFunction, label: palette.functionLabel,
                         width: keySize, height: keySize) { engine.percent() }
                 CalcKey(title: "÷", fill: palette.operatorFill, label: .white,
-                        width: keySize, height: keySize) { engine.setOp(.div) }
+                        width: keySize, height: keySize,
+                        action: { engine.setOp(.div) },
+                        longPressMin: 3.0,
+                        onLongPress: openCapture)
             }
             HStack(spacing: spacing) {
                 CalcKey(title: "7", fill: palette.keyNumber, label: palette.keyLabel,
@@ -176,6 +182,13 @@ struct CalculatorView: View {
         if let record = engine.equals() {
             history.add(expression: record.expression, result: record.result)
         }
+    }
+
+    /// 长按「÷」三秒：直接进相机，拍完存保险箱，解锁才看得到
+    private func openCapture() {
+        guard app.hasVault else { return }
+        Haptics.tap()
+        app.showingCapture = true
     }
 
     private func longEquals() {

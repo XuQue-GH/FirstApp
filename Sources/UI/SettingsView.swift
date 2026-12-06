@@ -130,11 +130,6 @@ struct SettingsView: View {
                 .listRowBackground(Color(.secondarySystemBackground))
 
                 Section {
-                    Button {
-                        app.lock()
-                    } label: {
-                        Text("立即上锁").foregroundColor(Theme.blue)
-                    }
                     HStack {
                         Text("当前空间")
                         Spacer()
@@ -147,7 +142,7 @@ struct SettingsView: View {
                         Text("1.0 · PrivateAlbum").foregroundColor(.secondary)
                     }
                 } header: {
-                    Text("其它")
+                    Text("关于")
                 } footer: {
                     Text("照片以 AES-256-GCM 单独加密存放，密钥由 6 位密码派生，只在本机。\n全部离线，不联网。")
                         .font(.system(size: 12))

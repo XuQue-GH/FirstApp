@@ -18,6 +18,7 @@ final class AppState: ObservableObject {
     @Published var obscured = false
     @Published var showingSetup = false
     @Published var showingRecovery = false
+    @Published var showingCapture = false
     @Published var vault: Vault?
     @Published var vaultMode: VaultMode = .real
     @Published var autoLockSeconds: Double = 10
@@ -85,6 +86,7 @@ final class AppState: ObservableObject {
         vault = v
         vaultMode = mode
         obscured = false
+        QuickCaptureStore.shared.importAll(into: v)
         Haptics.success()
         withAnimation(.easeInOut(duration: 0.18)) {
             stage = .unlocked

@@ -20,14 +20,13 @@ targets:
         CFBundleDevelopmentRegion: zh-Hans
         CFBundleLocalizations:
           - zh-Hans
-        CFBundleShortVersionString: "1.0.10"
-        CFBundleVersion: "21"
+        CFBundleShortVersionString: "1.0.11"
+        CFBundleVersion: "22"
         NSCameraUsageDescription: 用于在输错密码时记录取用者，以及直接拍照存入保险箱。
         NSPhotoLibraryUsageDescription: 导入照片后，如果你选择删掉系统相册里的原图，需要这个权限；不删原图可以不给。
         NSPhotoLibraryAddUsageDescription: 把照片导出回系统相册时需要。
         NSMicrophoneUsageDescription: 录像时录制声音需要。
-        UILaunchScreen:
-          UIColorName: LaunchBackground
+        UILaunchStoryboardName: LaunchScreen
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         UISupportedInterfaceOrientations:
@@ -36,8 +35,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.personal.privatealbum
-        MARKETING_VERSION: "1.0.10"
-        CURRENT_PROJECT_VERSION: "21"
+        MARKETING_VERSION: "1.0.11"
+        CURRENT_PROJECT_VERSION: "22"
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "5.0"
         CODE_SIGN_IDENTITY: ""

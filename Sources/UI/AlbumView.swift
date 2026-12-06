@@ -80,7 +80,7 @@ struct AlbumListView: View {
                                 } label: {
                                     AlbumCard(vault: vault, album: album)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(PressScaleStyle(scale: 0.98, dim: 0, corner: 14))
                                 .contextMenu {
                                     Button {
                                         promptText = album.name
@@ -356,16 +356,25 @@ struct AlbumDetailView: View {
                             }
                         } label: {
                             ThumbCell(vault: vault, item: item)
+                                .overlay {
+                                    if selected.contains(item.id) {
+                                        Theme.blue.opacity(0.16)
+                                    }
+                                }
+                                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
                                 .overlay(alignment: .topTrailing) {
                                     if selecting {
                                         Image(systemName: selected.contains(item.id) ? "checkmark.circle.fill" : "circle")
                                             .font(.system(size: 20))
                                             .foregroundColor(selected.contains(item.id) ? Theme.blue : .white)
                                             .padding(6)
+                                            .scaleEffect(selected.contains(item.id) ? 1 : 0.9)
+                                            .animation(.spring(response: 0.28, dampingFraction: 0.45),
+                                                       value: selected.contains(item.id))
                                     }
                                 }
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressScaleStyle(scale: 0.96, dim: 0.16, corner: 4))
                         .contextMenu {
                             Button {
                                 if let album { vault.setCover(item, for: album) }
@@ -415,8 +424,10 @@ struct AlbumDetailView: View {
                     Spacer()
                     selectionBar
                 }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+        .animation(.spring(response: 0.34, dampingFraction: 0.88), value: selecting)
         .navigationTitle(album?.name ?? "相册")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -765,12 +776,35 @@ struct TrashView: View {
     }
 }
 
+// MARK: - 按压样式
+
+/// 按下缩一点、压暗一点，松手用 spring 弹回（会略微过冲）
+struct PressScaleStyle: ButtonStyle {
+    var scale: CGFloat = 0.96
+    var dim: Double = 0.16
+    var corner: CGFloat = 4
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? scale : 1)
+            .overlay {
+                RoundedRectangle(cornerRadius: corner, style: .continuous)
+                    .fill(Color.black.opacity(configuration.isPressed ? dim : 0))
+            }
+            .animation(configuration.isPressed
+                       ? nil
+                       : .spring(response: 0.34, dampingFraction: 0.55),
+                       value: configuration.isPressed)
+    }
+}
+
 // MARK: - 缩略图
 
 struct ThumbCell: View {
     let vault: Vault
     let item: VaultItem
     @State private var image: UIImage?
+    @State private var appeared = false
 
     var body: some View {
         Color.clear
@@ -786,6 +820,16 @@ struct ThumbCell: View {
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+        .scaleEffect(appeared ? 1 : 0.9)
+        .opacity(appeared ? 1 : 0)
+        .onAppear {
+            guard !appeared else { return }
+            if Date().timeIntervalSince(item.createdAt) < 6 {
+                withAnimation(.easeOut(duration: 0.26)) { appeared = true }
+            } else {
+                appeared = true
+            }
+        }
         .overlay(alignment: .bottomLeading) {
             if item.kind == "video" {
                 HStack(spacing: 3) {

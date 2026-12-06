@@ -11,6 +11,8 @@ struct Palette {
     let text: Color
     let textDim: Color
     let panel: Color
+    /// 按键按下时叠在上面的一层，跟系统计算器一样只改亮度
+    let keyHighlight: Color
 
     static let dark = Palette(
         background: .black,
@@ -21,7 +23,8 @@ struct Palette {
         operatorFill: Color(red: 10 / 255, green: 132 / 255, blue: 255 / 255),
         text: .white,
         textDim: Color(white: 0.55),
-        panel: Color(white: 0.13)
+        panel: Color(white: 0.13),
+        keyHighlight: Color.white.opacity(0.12)
     )
 
     static let light = Palette(
@@ -33,7 +36,8 @@ struct Palette {
         operatorFill: Color(red: 0 / 255, green: 122 / 255, blue: 255 / 255),
         text: .black,
         textDim: Color(white: 0.42),
-        panel: Color(white: 0.92)
+        panel: Color(white: 0.92),
+        keyHighlight: Color.black.opacity(0.08)
     )
 
     static func of(_ scheme: ColorScheme) -> Palette {

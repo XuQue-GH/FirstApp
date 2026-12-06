@@ -223,6 +223,8 @@ struct CalculatorView: View {
 // MARK: - 按键
 
 struct CalcKey: View {
+    @Environment(\.palette) private var palette
+
     let title: String
     let fill: Color
     let label: Color
@@ -233,31 +235,117 @@ struct CalcKey: View {
     var longPressMin: Double? = nil
     var onLongPress: (() -> Void)? = nil
 
+    @State private var isDown = false
+    @State private var progress: CGFloat = 0
+    @State private var holdTask: Task<Void, Never>?
+    @State private var longFired = false
+    @State private var startPoint: CGPoint?
+    @State private var cancelled = false
+
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: height / 2, style: .continuous)
+    }
+
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: height / 2, style: .continuous)
-                .fill(fill)
+            shape.fill(fill)
+
             if alignLeading {
-                HStack {
-                    Text(title)
-                        .font(.system(size: height * 0.38, weight: .regular))
-                        .foregroundColor(label)
-                        .padding(.leading, height * 0.32)
-                    Spacer()
+                HStack(spacing: 0) {
+                    keyLabel.padding(.leading, height * 0.32)
+                    Spacer(minLength: 0)
                 }
             } else {
-                Text(title)
-                    .font(.system(size: height * 0.38, weight: .regular))
-                    .foregroundColor(label)
+                keyLabel
             }
+
+            // 按下只改亮度：叠一层，松手 120ms 淡出
+            shape.fill(palette.keyHighlight)
+                .opacity(isDown ? 1 : 0)
+                .animation(isDown ? nil : .easeOut(duration: 0.12), value: isDown)
         }
         .frame(width: width, height: height)
-        .contentShape(RoundedRectangle(cornerRadius: height / 2, style: .continuous))
-        .onTapGesture {
-            Haptics.key()
-            action()
+        .overlay { ring }
+        .contentShape(shape)
+        .gesture(pressGesture)
+        .onDisappear {
+            holdTask?.cancel()
+            holdTask = nil
         }
-        .onLongPressGesture(minimumDuration: longPressMin ?? 0.6) { onLongPress?() }
+    }
+
+    private var keyLabel: some View {
+        Text(title)
+            .font(.system(size: height * 0.38, weight: .regular))
+            .foregroundColor(label)
+    }
+
+    // 长按「=」「÷」时，键帽外侧 4pt 的那条细环
+    @ViewBuilder
+    private var ring: some View {
+        if longPressMin != nil && isDown {
+            Circle()
+                .trim(from: 0, to: max(0.001, min(1, progress)))
+                .stroke(palette.text.opacity(0.9),
+                        style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                .frame(width: height + 8, height: height + 8)
+                .rotationEffect(.degrees(-90))
+                .allowsHitTesting(false)
+        }
+    }
+
+    private var pressGesture: some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { value in
+                if !isDown {
+                    isDown = true
+                    cancelled = false
+                    startPoint = value.startLocation
+                    Haptics.key()
+                    beginHold()
+                } else if let s = startPoint,
+                          hypot(value.location.x - s.x, value.location.y - s.y) > 24,
+                          !cancelled {
+                    cancelled = true
+                    holdTask?.cancel()
+                    holdTask = nil
+                    progress = 0
+                    isDown = false
+                }
+            }
+            .onEnded { _ in
+                let wasCancelled = cancelled
+                isDown = false
+                cancelled = false
+                startPoint = nil
+                holdTask?.cancel()
+                holdTask = nil
+                progress = 0
+                let fired = longFired
+                longFired = false
+                if !wasCancelled && !fired {
+                    action()
+                }
+            }
+    }
+
+    private func beginHold() {
+        longFired = false
+        progress = 0
+        guard let min = longPressMin, let fire = onLongPress else { return }
+        holdTask?.cancel()
+        holdTask = Task { @MainActor in
+            let steps = 60
+            let step = UInt64(max(min, 0.05) / Double(steps) * 1_000_000_000)
+            for i in 1...steps {
+                try? await Task.sleep(nanoseconds: step)
+                if Task.isCancelled { return }
+                progress = CGFloat(i) / CGFloat(steps)
+            }
+            if Task.isCancelled { return }
+            longFired = true
+            fire()
+        }
     }
 }
 

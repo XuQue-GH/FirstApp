@@ -453,6 +453,9 @@ struct AlbumDetailView: View {
         }
         .animation(.easeOut(duration: 0.18), value: importNotice)
         .animation(.spring(response: 0.34, dampingFraction: 0.88), value: selecting)
+        .onChange(of: importNotice) { value in
+            if value != nil { SafeAreaRepair.run(delay: 0.05) }
+        }
         .navigationTitle(album?.name ?? "相册")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

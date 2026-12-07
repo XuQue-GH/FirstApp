@@ -454,9 +454,6 @@ struct AlbumDetailView: View {
         }
         .animation(.easeOut(duration: 0.18), value: importNotice)
         .animation(.spring(response: 0.34, dampingFraction: 0.88), value: selecting)
-        .onChange(of: importNotice) { value in
-            if value != nil { SafeAreaRepair.run(delay: 0.05) }
-        }
         .navigationTitle(album?.name ?? "相册")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -760,13 +757,10 @@ struct AlbumDetailView: View {
             noticeTitle = "删除原图失败"
             importNotice = "系统没让删。照片可能在 iCloud 云端，或者正被别的 App 占着。"
         }
-        // 系统删照片的确认框关掉后，顶部安全区偶尔会塌，兜一下
-        SafeAreaRepair.run(delay: 0.9)
     }
 
     private func closeNotice() {
         importNotice = nil
-        SafeAreaRepair.run()
     }
 
     @MainActor

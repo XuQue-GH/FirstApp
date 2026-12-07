@@ -62,5 +62,15 @@ struct RootView: View {
         .fullScreenCover(isPresented: $app.showingRecovery) {
             RecoveryView()
         }
+        .alert("相机被禁用", isPresented: $app.cameraDenied) {
+            Button("打开设置") {
+                if let url = URL(string: UIApplication.openSettingsURLString) {
+                    UIApplication.shared.open(url)
+                }
+            }
+            Button("好", role: .cancel) { }
+        } message: {
+            Text("到 设置 › 隐私与安全性 › 相机 里允许「计算器」使用，再回来拍。")
+        }
     }
 }

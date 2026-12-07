@@ -28,6 +28,12 @@ struct CalculatorView: View {
             }
         }
         .background(palette.background.ignoresSafeArea())
+        .overlay {
+            if app.isUnlocking {
+                ProgressView()
+                    .scaleEffect(0.8)
+            }
+        }
         .sheet(isPresented: $showingHistory) {
             HistoryView(store: history)
         }
@@ -201,8 +207,7 @@ struct CalculatorView: View {
     /// 长按「÷」三秒：直接进相机，拍完存保险箱，解锁才看得到
     private func openCapture() {
         guard app.hasVault else { return }
-        Haptics.tap()
-        app.showingCapture = true
+        app.beginCapture()
     }
 
     private func longEquals() {
@@ -215,7 +220,7 @@ struct CalculatorView: View {
         }
         if let code = engine.sixDigitCode {
             engine.clearAll()
-            app.attemptUnlock(code)
+            Task { await app.attemptUnlock(code) }
         }
     }
 }

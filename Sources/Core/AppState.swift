@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import CryptoKit
+import AVFoundation
 
 enum VaultMode: String {
     case real
@@ -25,9 +26,14 @@ final class AppState: ObservableObject {
     @Published var autoLockSeconds: Double = 10
     @Published var captureIntruder: Bool = true
     @Published var isScreenCaptured: Bool = false
+    /// KDF 在后台跑的时候给个「解锁中」的反馈
+    @Published var isUnlocking = false
+    /// 相机被系统关掉时弹说明，而不是直接黑屏
+    @Published var cameraDenied = false
 
     private var failedAttempts = 0
     private var lockedUntil: Date?
+    private var lockoutStage = 0
     private var leftAt: Date?
 
     init() {
@@ -35,6 +41,12 @@ final class AppState: ObservableObject {
         autoLockSeconds = saved > 0 ? saved : 10
         if let savedCapture = UserDefaults.standard.object(forKey: "captureIntruder") as? Bool {
             captureIntruder = savedCapture
+        }
+        // 锁定状态要跨重启保留，否则强杀就能把计数清零
+        failedAttempts = UserDefaults.standard.integer(forKey: "security.failures")
+        lockoutStage = UserDefaults.standard.integer(forKey: "security.stage")
+        if let t = UserDefaults.standard.object(forKey: "security.lockedUntil") as? Double {
+            lockedUntil = Date(timeIntervalSince1970: t)
         }
         Vault.ensureDirs()
         Vault.clearTempPlayback()
@@ -52,6 +64,7 @@ final class AppState: ObservableObject {
         Vault.clearTempPlayback()
         vault?.close()
         vault = nil
+        ThumbCache.shared.clearAll()
         if stage != .calculator {
             withAnimation(.easeInOut(duration: 0.18)) {
                 stage = .calculator
@@ -59,21 +72,33 @@ final class AppState: ObservableObject {
         }
     }
 
-    func attemptUnlock(_ code: String) {
+    /// 120000 次 PBKDF2 放到后台跑，主线程只切状态
+    func attemptUnlock(_ code: String) async {
+        guard !isUnlocking else { return }
         if let until = lockedUntil, until > Date() { return }
         guard let header = VaultHeaderStore.shared.load() else { return }
 
-        if let key = VaultCrypto.unwrap(header.real, password: code) {
+        isUnlocking = true
+        let realSlot = header.real
+        let decoySlot = header.decoy
+        let hit: (SymmetricKey, VaultMode)? = await Task.detached(priority: .userInitiated) {
+            () -> (SymmetricKey, VaultMode)? in
+            if let key = VaultCrypto.unwrap(realSlot, password: code) {
+                return (key, .real)
+            }
+            if let slot = decoySlot, let key = VaultCrypto.unwrap(slot, password: code) {
+                return (key, .decoy)
+            }
+            return nil
+        }.value
+        isUnlocking = false
+
+        if let hit {
             resetFailures()
-            openVault(key: key, mode: .real)
-            return
+            openVault(key: hit.0, mode: hit.1)
+        } else {
+            registerFailure()
         }
-        if let slot = header.decoy, let key = VaultCrypto.unwrap(slot, password: code) {
-            resetFailures()
-            openVault(key: key, mode: .decoy)
-            return
-        }
-        registerFailure()
     }
 
     func unlockWithRecoveredKey(_ key: SymmetricKey) {
@@ -99,13 +124,21 @@ final class AppState: ObservableObject {
 
     private func registerFailure() {
         failedAttempts += 1
+        UserDefaults.standard.set(failedAttempts, forKey: "security.failures")
         captureIntruderShot()
         if failedAttempts == 3 {
             showingRecovery = true
         }
         if failedAttempts >= 5 {
-            lockedUntil = Date().addingTimeInterval(30)
+            // 30 秒 → 2 分钟 → 10 分钟 → 1 小时，并且写盘，强杀不清零
+            lockoutStage = min(lockoutStage + 1, 4)
+            let waits: [Double] = [30, 120, 600, 3600]
+            let wait = waits[lockoutStage - 1]
+            lockedUntil = Date().addingTimeInterval(wait)
             failedAttempts = 0
+            UserDefaults.standard.set(lockoutStage, forKey: "security.stage")
+            UserDefaults.standard.set(0, forKey: "security.failures")
+            UserDefaults.standard.set(lockedUntil!.timeIntervalSince1970, forKey: "security.lockedUntil")
         }
     }
 
@@ -121,7 +154,11 @@ final class AppState: ObservableObject {
 
     func resetFailures() {
         failedAttempts = 0
+        lockoutStage = 0
         lockedUntil = nil
+        UserDefaults.standard.removeObject(forKey: "security.failures")
+        UserDefaults.standard.removeObject(forKey: "security.stage")
+        UserDefaults.standard.removeObject(forKey: "security.lockedUntil")
     }
 
     var isLockedOut: Bool {
@@ -131,20 +168,38 @@ final class AppState: ObservableObject {
 
     // MARK: 初始化完成
 
-    func completeSetup(password: String, recoveryCode: String) {
+    func completeSetup(password: String, recoveryCode: String) async {
+        isUnlocking = true
         let key = VaultCrypto.newMasterKey()
+        let slots = await Task.detached(priority: .userInitiated) { () -> (KeySlot, KeySlot) in
+            (VaultCrypto.wrap(key, password: password), VaultCrypto.wrap(key, password: recoveryCode))
+        }.value
         let header = VaultHeader(
             version: 1,
-            real: VaultCrypto.wrap(key, password: password),
+            real: slots.0,
             decoy: nil,
-            recovery: VaultCrypto.wrap(key, password: recoveryCode),
+            recovery: slots.1,
             decoyKeySealed: nil
         )
         VaultHeaderStore.shared.save(header)
         Vault.ensureDirs()
+        isUnlocking = false
         showingSetup = false
         openVault(key: key, mode: .real)
         prepareCamera()
+    }
+
+    /// 进相机前先看权限，被关了就给说明而不是黑屏
+    @discardableResult
+    func beginCapture() -> Bool {
+        guard hasVault else { return false }
+        let status = AVCaptureDevice.authorizationStatus(for: .video)
+        if status == .denied || status == .restricted {
+            cameraDenied = true
+            return false
+        }
+        showingCapture = true
+        return true
     }
 
     // MARK: 场景切换

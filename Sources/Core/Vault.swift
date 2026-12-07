@@ -76,6 +76,26 @@ final class Vault: ObservableObject {
         VaultHeaderStore.shared.excludeFromBackup(root)
         loadManifest()
         purgeExpiredTrash()
+        cleanupOrphans()
+    }
+
+    /// 崩溃/半途被杀会留下没有清单条目的 .bin/.thumb，以及没写完的 .part
+    private func cleanupOrphans() {
+        let fm = FileManager.default
+        guard let files = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) else { return }
+        let ids = Set(items.map { $0.id })
+        for url in files {
+            let name = url.lastPathComponent
+            if name.hasSuffix(".bin") {
+                let id = String(name.dropLast(4))
+                if !ids.contains(id) { try? fm.removeItem(at: url) }
+            } else if name.hasSuffix(".thumb") {
+                let id = String(name.dropLast(6))
+                if !ids.contains(id) { try? fm.removeItem(at: url) }
+            } else if name.hasSuffix(".part") {
+                try? fm.removeItem(at: url)
+            }
+        }
     }
 
     func close() {
@@ -137,12 +157,28 @@ final class Vault: ObservableObject {
         persist()
     }
 
-    private func persist() {
-        guard !suspendPersist else { return }
+    /// 清单只允许一个写入者，避免两份快照互相覆盖
+    private let writeQueue = DispatchQueue(label: "pa.vault.persist")
+    @Published private(set) var storageFailed = false
+
+    @discardableResult
+    private func persist() -> Bool {
+        guard !suspendPersist else { return true }
         let manifest = VaultManifest(version: 3, albums: albums, items: items)
-        guard let plain = try? JSONEncoder().encode(manifest) else { return }
+        guard let plain = try? JSONEncoder().encode(manifest) else { return false }
         let cipher = VaultCrypto.encrypt(plain, key: key)
-        try? cipher.write(to: manifestURL, options: [.atomic, .completeFileProtection])
+        guard !cipher.isEmpty else { return false }
+        var ok = false
+        writeQueue.sync {
+            do {
+                try cipher.write(to: manifestURL, options: [.atomic, .completeFileProtection])
+                ok = true
+            } catch {
+                ok = false
+            }
+        }
+        if !ok { storageFailed = true }
+        return ok
     }
 
     // MARK: 查询
@@ -295,7 +331,12 @@ final class Vault: ObservableObject {
                              createdAt: Date(), bytes: data.count, trashedAt: nil,
                              hash: Vault.sha256(data), duration: nil)
         items.insert(item, at: 0)
-        persist()
+        guard persist() else {
+            items.removeAll { $0.id == id }
+            try? FileManager.default.removeItem(at: fileURL(id))
+            try? FileManager.default.removeItem(at: thumbURL(id))
+            return nil
+        }
         return item
     }
 
@@ -335,7 +376,12 @@ final class Vault: ObservableObject {
                              createdAt: Date(), bytes: size, trashedAt: nil,
                              hash: hash, duration: seconds > 0 ? seconds : nil)
         items.insert(item, at: 0)
-        persist()
+        guard persist() else {
+            items.removeAll { $0.id == probeId }
+            try? FileManager.default.removeItem(at: dest)
+            try? FileManager.default.removeItem(at: thumbDest)
+            return .failed
+        }
         return .added(item)
     }
 
@@ -401,7 +447,12 @@ final class Vault: ObservableObject {
                              createdAt: createdAt, bytes: plain.count, trashedAt: nil,
                              hash: hash, duration: duration)
         items.insert(item, at: 0)
-        persist()
+        guard persist() else {
+            items.removeAll { $0.id == id }
+            try? FileManager.default.removeItem(at: fileURL(id))
+            try? FileManager.default.removeItem(at: thumbURL(id))
+            return nil
+        }
         return item
     }
 
@@ -433,6 +484,10 @@ final class Vault: ObservableObject {
         let ids = Set(list.map { $0.id })
         for idx in items.indices where ids.contains(items[idx].id) {
             items[idx].trashedAt = nil
+            // 相册已经被删掉的话，落到默认相册，不然恢复出来哪儿都看不到
+            if !albums.contains(where: { $0.id == items[idx].albumId }) {
+                items[idx].albumId = Vault.defaultAlbumId
+            }
         }
         persist()
     }
@@ -500,7 +555,7 @@ final class Vault: ObservableObject {
     }
 
     var totalBytes: Int {
-        liveItems.reduce(0) { $0 + $1.bytes }
+        items.reduce(0) { $0 + $1.bytes }
     }
 
     var totalSizeText: String {
@@ -706,6 +761,15 @@ final class Vault: ObservableObject {
 final class ThumbCache {
     static let shared = ThumbCache()
     private let cache = NSCache<NSString, UIImage>()
+
+    private init() {
+        cache.countLimit = 300
+        cache.totalCostLimit = 80 * 1024 * 1024
+    }
+
+    func clearAll() {
+        cache.removeAllObjects()
+    }
 
     func cached(_ id: String) -> UIImage? {
         cache.object(forKey: id as NSString)

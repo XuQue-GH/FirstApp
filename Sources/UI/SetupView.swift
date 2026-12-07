@@ -226,7 +226,7 @@ struct SetupView: View {
 
             Button {
                 Haptics.success()
-                app.completeSetup(password: pin, recoveryCode: recoveryCode)
+                Task { await app.completeSetup(password: pin, recoveryCode: recoveryCode) }
             } label: {
                 Text("我保存好了，进入相册")
                     .font(.system(size: 17, weight: .medium))

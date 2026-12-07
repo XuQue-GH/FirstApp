@@ -86,7 +86,7 @@ struct ExportPackageView: View {
                     }
                 } footer: {
                     if !passwordOK && password.count > 0 {
-                        Text("两次密码要不一致了，至少 6 位。")
+                        Text("两次密码不一致，至少 6 位。")
                     } else if let packageURL {
                         Text("包已生成，记得点上面那一行存出去，退出这个页面就删了。")
                     }

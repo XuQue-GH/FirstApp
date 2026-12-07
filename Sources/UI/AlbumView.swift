@@ -331,6 +331,7 @@ struct AlbumCard: View {
 struct AlbumDetailView: View {
     @ObservedObject var vault: Vault
     let albumId: String
+    @EnvironmentObject private var app: AppState
 
     @State private var pickerItems: [PhotosPickerItem] = []
     @State private var importing = false
@@ -712,7 +713,9 @@ struct AlbumDetailView: View {
         Task {
             let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
             if status == .notDetermined {
+                app.beginSystemUI()
                 _ = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+                app.endSystemUI()
             }
             showPicker = true
         }
@@ -723,6 +726,10 @@ struct AlbumDetailView: View {
         pendingDeleteIds = []
         guard !ids.isEmpty else { return }
         try? await Task.sleep(nanoseconds: 400_000_000)
+
+        // 删照片会弹系统确认框，期间 App 会 inactive，别让相册在这一下被收起再放回
+        app.beginSystemUI()
+        defer { app.endSystemUI() }
 
         var status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         if status == .notDetermined {

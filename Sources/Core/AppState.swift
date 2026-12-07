@@ -16,6 +16,7 @@ enum Stage: Equatable {
 final class AppState: ObservableObject {
     @Published var stage: Stage = .calculator
     @Published var obscured = false
+    private var systemUIDepth = 0
     @Published var showingSetup = false
     @Published var showingRecovery = false
     @Published var showingCapture = false
@@ -157,13 +158,23 @@ final class AppState: ObservableObject {
             }
             obscured = false
             leftAt = nil
-        case .inactive, .background:
+        case .inactive:
+            // 我们自己弹出的系统弹窗（删照片确认、相册权限）会让 App 短暂 inactive；
+            // 这时把相册收起来的话，弹窗一关整页会重排，导航栏会闪一下压到状态栏
+            if systemUIDepth > 0 { return }
+            obscured = true
+            if leftAt == nil { leftAt = Date() }
+        case .background:
             obscured = true
             if leftAt == nil { leftAt = Date() }
         @unknown default:
             break
         }
     }
+
+    /// 标记"接下来弹的是我们自己的系统弹窗"，期间的 inactive 不当成离开
+    func beginSystemUI() { systemUIDepth += 1 }
+    func endSystemUI() { systemUIDepth = max(0, systemUIDepth - 1) }
 
     func screenshotDetected() {
         if stage == .unlocked { lock() }

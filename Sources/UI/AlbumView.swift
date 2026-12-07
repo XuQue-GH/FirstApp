@@ -431,7 +431,27 @@ struct AlbumDetailView: View {
                 }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
+
+            if importNotice != nil {
+                NoticeCard(
+                    title: noticeTitle,
+                    message: importNotice ?? "",
+                    deleteCount: pendingDeleteIds.count,
+                    canRetry: !importFailures.isEmpty,
+                    onDelete: {
+                        importNotice = nil
+                        Task { await deleteOriginals() }
+                    },
+                    onRetry: {
+                        importNotice = nil
+                        Task { await retryFailed() }
+                    },
+                    onClose: { closeNotice() }
+                )
+                .zIndex(20)
+            }
         }
+        .animation(.easeOut(duration: 0.18), value: importNotice)
         .animation(.spring(response: 0.34, dampingFraction: 0.88), value: selecting)
         .navigationTitle(album?.name ?? "相册")
         .navigationBarTitleDisplayMode(.inline)
@@ -488,24 +508,6 @@ struct AlbumDetailView: View {
                 selected.removeAll()
                 selecting = false
             }
-        }
-        .alert(noticeTitle, isPresented: Binding(
-            get: { importNotice != nil },
-            set: { if !$0 { importNotice = nil } }
-        )) {
-            if !pendingDeleteIds.isEmpty {
-                Button("删除原图（\(pendingDeleteIds.count)）", role: .destructive) {
-                    Task { await deleteOriginals() }
-                }
-            }
-            if !importFailures.isEmpty {
-                Button("重试失败的") {
-                    Task { await retryFailed() }
-                }
-            }
-            Button("好", role: .cancel) { importNotice = nil }
-        } message: {
-            Text(importNotice ?? "")
         }
         .confirmationDialog("删除选中的 \(selected.count) 张？", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("删除", role: .destructive) {
@@ -748,6 +750,13 @@ struct AlbumDetailView: View {
             noticeTitle = "删除原图失败"
             importNotice = "系统没让删。照片可能在 iCloud 云端，或者正被别的 App 占着。"
         }
+        // 系统删照片的确认框关掉后，顶部安全区偶尔会塌，兜一下
+        SafeAreaRepair.run(delay: 0.9)
+    }
+
+    private func closeNotice() {
+        importNotice = nil
+        SafeAreaRepair.run()
     }
 
     @MainActor

@@ -46,6 +46,7 @@ struct RootView: View {
         .preferredColorScheme(overrideScheme)
         .onChange(of: scenePhase) { newPhase in
             app.scenePhaseChanged(newPhase)
+            if newPhase == .active { SafeAreaRepair.run(delay: 0.3) }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.userDidTakeScreenshotNotification)) { _ in
             app.screenshotDetected()
@@ -55,6 +56,7 @@ struct RootView: View {
         }
         .onAppear {
             app.screenCaptureChanged(UIScreen.main.isCaptured)
+            SafeAreaRepair.run(delay: 0.5)
         }
         .fullScreenCover(isPresented: $app.showingSetup) {
             SetupView()

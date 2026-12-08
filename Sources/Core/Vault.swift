@@ -229,8 +229,10 @@ final class Vault: ObservableObject {
     }
 
     func rename(_ album: Album, to name: String) {
-        guard let idx = albums.firstIndex(where: { $0.id == album.id }) else { return }
-        albums[idx].name = name
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty,
+              let idx = albums.firstIndex(where: { $0.id == album.id }) else { return }
+        albums[idx].name = clean
         persist()
     }
 
@@ -242,6 +244,9 @@ final class Vault: ObservableObject {
             items[idx].trashedAt = now
         }
         albums.removeAll { $0.id == album.id }
+        removeCustomCoverFile(album.id)
+        ThumbCache.shared.evict("cover-\(album.id)")
+        bumpCoverRevision(album.id)
         persist()
     }
 

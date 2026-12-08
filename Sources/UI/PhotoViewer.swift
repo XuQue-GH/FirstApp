@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import AVKit
 import AVFoundation
 
@@ -242,6 +243,27 @@ struct ZoomableImage: View {
 
 // MARK: - 单个视频
 
+/// 用 AVPlayerLayer 替掉系统 VideoPlayer，这样控件能自己画
+struct PlayerSurface: UIViewRepresentable {
+    let player: AVPlayer
+
+    func makeUIView(context: Context) -> PlayerHostView {
+        let view = PlayerHostView()
+        view.playerLayer.videoGravity = .resizeAspect
+        view.playerLayer.player = player
+        return view
+    }
+
+    func updateUIView(_ uiView: PlayerHostView, context: Context) {
+        uiView.playerLayer.player = player
+    }
+}
+
+final class PlayerHostView: UIView {
+    override class var layerClass: AnyClass { AVPlayerLayer.self }
+    var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+}
+
 struct VideoPage: View {
     let vault: Vault
     let item: VaultItem
@@ -249,14 +271,25 @@ struct VideoPage: View {
     @EnvironmentObject private var app: AppState
     @State private var player: AVPlayer?
     @State private var failed = false
-    /// 看着 timeControlStatus：播放时才占音频通道，暂停/播完立刻交还
     @State private var statusObserver: NSKeyValueObservation?
+    @State private var timeObserver: Any?
+    @State private var duration: Double = 0
+    @State private var currentTime: Double = 0
+    @State private var isPlaying = false
+    @State private var dragging = false
+    @State private var dragValue: Double = 0
+    @State private var showControls = true
+    @State private var hideTask: Task<Void, Never>?
 
     var body: some View {
         ZStack {
-            Color.black
-            if let player {
-                VideoPlayer(player: player)
+            Color.black.ignoresSafeArea()
+
+            if let p = player {
+                PlayerSurface(player: p)
+                    .ignoresSafeArea()
+                    .contentShape(Rectangle())
+                    .onTapGesture { toggleControls() }
             } else if failed {
                 Text("视频读取失败")
                     .font(.system(size: 14))
@@ -264,33 +297,32 @@ struct VideoPage: View {
             } else {
                 ProgressView().tint(.white)
             }
-        }
-        .task(id: item.id) {
-            let url = await Task.detached(priority: .userInitiated) { () -> URL? in
-                vault.makeTempPlaintext(for: item, ext: "mov")
-            }.value
-            guard let url else {
-                failed = true
-                return
+
+            if showControls, player != nil {
+                controls
+                    .transition(.opacity)
             }
-            let made = AVPlayer(url: url)
-            player = made
-            observeStatus(made)
-            // 静音开关也出声：只有真播起来的那一刻才抢占音频通道
-            PlaybackAudio.activate()
-            made.play()
+        }
+        .task(id: item.id) { await load() }
+        .onChange(of: isPlaying) { playing in
+            if !playing {
+                cancelHide()
+                withAnimation(.easeOut(duration: 0.2)) { showControls = true }
+            }
         }
         .onChange(of: app.obscured) { hidden in
             if hidden {
+                cancelHide()
                 player?.pause()
-                PlaybackAudio.deactivate()
             } else {
                 PlaybackAudio.activate()
                 player?.play()
+                scheduleHide()
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)) { _ in
             PlaybackAudio.deactivate()
+            withAnimation(.easeOut(duration: 0.2)) { showControls = true }
         }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { note in
             guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
@@ -313,6 +345,12 @@ struct VideoPage: View {
         .onDisappear {
             statusObserver?.invalidate()
             statusObserver = nil
+            if let token = timeObserver, let p = player {
+                p.removeTimeObserver(token)
+            }
+            timeObserver = nil
+            hideTask?.cancel()
+            hideTask = nil
             player?.pause()
             player = nil
             PlaybackAudio.deactivate()
@@ -320,17 +358,191 @@ struct VideoPage: View {
         }
     }
 
+    // MARK: 控件
+
+    private var controls: some View {
+        VStack {
+            Spacer()
+            VStack(spacing: 12) {
+                progressBar
+                HStack {
+                    Text(timeText(dragging ? dragValue : currentTime))
+                        .font(.system(size: 12, weight: .medium, design: .monospaced))
+                        .foregroundColor(.white.opacity(0.85))
+                    Spacer()
+                    Text(timeText(duration))
+                        .font(.system(size: 12, weight: .medium, design: .monospaced))
+                        .foregroundColor(.white.opacity(0.6))
+                }
+                HStack(spacing: 52) {
+                    Button { skip(-15) } label: {
+                        Image(systemName: "gobackward.15")
+                            .font(.system(size: 24))
+                            .foregroundColor(.white)
+                    }
+                    Button { togglePlay() } label: {
+                        Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 32, weight: .medium))
+                            .foregroundColor(.white)
+                            .frame(width: 56, height: 56)
+                    }
+                    Button { skip(15) } label: {
+                        Image(systemName: "goforward.15")
+                            .font(.system(size: 24))
+                            .foregroundColor(.white)
+                    }
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 2)
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 36)
+            .padding(.bottom, 24)
+            .background(
+                LinearGradient(colors: [Color.black.opacity(0), Color.black.opacity(0.72)],
+                               startPoint: .top, endPoint: .bottom)
+                    .ignoresSafeArea(edges: .bottom)
+            )
+        }
+    }
+
+    private var progressBar: some View {
+        GeometryReader { geo in
+            let width = geo.size.width
+            let total = duration > 0 ? duration : 1
+            let shown = dragging ? dragValue : currentTime
+            let ratio = min(1, max(0, shown / total))
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color.white.opacity(0.28))
+                    .frame(height: 4)
+                Capsule()
+                    .fill(Color.white)
+                    .frame(width: max(4, width * ratio), height: 4)
+                Circle()
+                    .fill(Color.white)
+                    .frame(width: 14, height: 14)
+                    .offset(x: max(0, width * ratio - 7))
+            }
+            .frame(height: 18)
+            .contentShape(Rectangle())
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        dragging = true
+                        cancelHide()
+                        dragValue = total * Double(min(1, max(0, value.location.x / max(1, width))))
+                    }
+                    .onEnded { _ in
+                        seek(to: dragValue)
+                        dragging = false
+                        scheduleHide()
+                    }
+            )
+        }
+        .frame(height: 22)
+    }
+
+    // MARK: 行为
+
+    private func load() async {
+        let url = await Task.detached(priority: .userInitiated) { () -> URL? in
+            vault.makeTempPlaintext(for: item, ext: "mov")
+        }.value
+        guard let url else {
+            failed = true
+            return
+        }
+        let made = AVPlayer(url: url)
+        player = made
+        if let d = made.currentItem?.duration, d.isNumeric {
+            let seconds = CMTimeGetSeconds(d)
+            if seconds.isFinite && seconds > 0 { duration = seconds }
+        }
+        observeStatus(made)
+        timeObserver = made.addPeriodicTimeObserver(
+            forInterval: CMTime(seconds: 0.25, preferredTimescale: 600),
+            queue: .main
+        ) { time in
+            currentTime = CMTimeGetSeconds(time)
+            if duration <= 0, let d = made.currentItem?.duration, d.isNumeric {
+                let seconds = CMTimeGetSeconds(d)
+                if seconds.isFinite && seconds > 0 { duration = seconds }
+            }
+        }
+        PlaybackAudio.activate()
+        made.play()
+        scheduleHide()
+    }
+
     /// 播 → 占通道；暂停/播完 → 交还，别人的音乐自动恢复
     private func observeStatus(_ player: AVPlayer) {
         statusObserver = player.observe(\.timeControlStatus, options: [.new]) { observed, _ in
-            switch observed.timeControlStatus {
-            case .playing:
-                PlaybackAudio.activate()
-            case .paused:
-                PlaybackAudio.deactivate()
-            default:
-                break
+            let playing = observed.timeControlStatus == .playing
+            DispatchQueue.main.async {
+                isPlaying = playing
+                if playing {
+                    PlaybackAudio.activate()
+                    scheduleHide()
+                } else {
+                    PlaybackAudio.deactivate()
+                }
             }
         }
+    }
+
+    private func toggleControls() {
+        withAnimation(.easeOut(duration: 0.2)) { showControls.toggle() }
+        if showControls { scheduleHide() } else { cancelHide() }
+    }
+
+    private func togglePlay() {
+        guard let p = player else { return }
+        if isPlaying {
+            p.pause()
+        } else {
+            PlaybackAudio.activate()
+            p.play()
+        }
+        withAnimation(.easeOut(duration: 0.2)) { showControls = true }
+        scheduleHide()
+    }
+
+    private func skip(_ delta: Double) {
+        guard duration > 0 else { return }
+        seek(to: currentTime + delta)
+        withAnimation(.easeOut(duration: 0.2)) { showControls = true }
+        scheduleHide()
+    }
+
+    private func seek(to seconds: Double) {
+        guard let p = player, duration > 0 else { return }
+        let target = min(max(0, seconds), duration)
+        p.seek(to: CMTime(seconds: target, preferredTimescale: 600),
+               toleranceBefore: .zero, toleranceAfter: .zero)
+        currentTime = target
+    }
+
+    private func scheduleHide() {
+        cancelHide()
+        guard isPlaying else { return }
+        hideTask = Task {
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            if Task.isCancelled { return }
+            await MainActor.run {
+                withAnimation(.easeOut(duration: 0.2)) { showControls = false }
+            }
+        }
+    }
+
+    private func cancelHide() {
+        hideTask?.cancel()
+        hideTask = nil
+    }
+
+    private func timeText(_ seconds: Double) -> String {
+        guard seconds.isFinite, seconds > 0 else { return "00:00" }
+        let total = Int(seconds.rounded())
+        return String(format: "%02d:%02d", total / 60, total % 60)
     }
 }

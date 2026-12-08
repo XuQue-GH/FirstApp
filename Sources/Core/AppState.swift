@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import UIKit
 import CryptoKit
 import AVFoundation
 
@@ -25,6 +26,8 @@ final class AppState: ObservableObject {
     @Published var vaultMode: VaultMode = .real
     /// 关闭密码：启动直接进相册，密钥从本机钥匙串取
     @Published var noPassword = false
+    /// 相册根视图的重建计数：回前台发现布局被挤到状态栏下面时 +1，强制重新插入
+    @Published var albumEpoch = 0
     @Published var autoLockSeconds: Double = 10
     @Published var captureIntruder: Bool = true
     @Published var isScreenCaptured: Bool = false
@@ -232,8 +235,12 @@ final class AppState: ObservableObject {
             if stage == .unlocked, let t = leftAt, Date().timeIntervalSince(t) >= autoLockSeconds {
                 lock()
             }
+            let wasObscured = obscured
             obscured = false
             leftAt = nil
+            // 相册在后台期间一直留在视图树里（免密模式不锁，密码模式离开时间短也不锁），
+            // 布局偶尔会用「安全区为 0」的状态算一次然后缓存住，回来就顶到状态栏下面。
+            if wasObscured, stage == .unlocked { scheduleLayoutSelfHeal() }
         case .inactive:
             // 我们自己弹出的系统弹窗（删照片确认、相册权限）会让 App 短暂 inactive；
             // 这时把相册收起来的话，弹窗一关整页会重排，导航栏会闪一下压到状态栏
@@ -245,6 +252,16 @@ final class AppState: ObservableObject {
             if leftAt == nil { leftAt = Date() }
         @unknown default:
             break
+        }
+    }
+
+    /// 回前台后探测相册的导航栏是不是被顶到了状态栏下面，是就整体重建一次相册视图。
+    /// 正常时不触发，所以不会白白丢掉当前页面和进行中的导入。
+    private func scheduleLayoutSelfHeal() {
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            guard stage == .unlocked, !obscured else { return }
+            if LayoutProbe.albumTopIsBroken() { albumEpoch += 1 }
         }
     }
 

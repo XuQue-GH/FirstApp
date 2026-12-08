@@ -36,13 +36,17 @@ struct RootView: View {
                 // 相册必须是这一层的主视图，TabView / NavigationStack 不能再和
                 // 计算器并排塞进 ZStack；否则从后台回来导航栏会丢掉顶部安全区，
                 // 工具栏按钮直接顶到状态栏上。计算器改成盖在上面的 overlay。
+                //
+                // 另外，切后台时不要给相册挂任何会变的修饰符（透明度、是否可点），
+                // 那一刻系统给的安全区是 0，重排一次的结果会被缓存住。
+                // albumEpoch 只在探测到布局已经坏掉时 +1，用来强制重新插入。
                 AlbumRootView(vault: vault, mode: app.vaultMode)
+                    .id(app.albumEpoch)
                     .overlay {
                         if app.obscured {
                             CalculatorView()
                         }
                     }
-                    .allowsHitTesting(!app.obscured)
             } else {
                 CalculatorView()
             }

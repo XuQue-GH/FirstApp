@@ -25,7 +25,7 @@ targets:
         NSCameraUsageDescription: 用于在输错密码时记录取用者，以及直接拍照存入保险箱。
         NSPhotoLibraryUsageDescription: 导入照片后，如果你选择删掉系统相册里的原图，需要这个权限；不删原图可以不给。
         NSPhotoLibraryAddUsageDescription: 把照片导出回系统相册时需要。
-        NSMicrophoneUsageDescription: 录像时录制声音需要。
+        NSMicrophoneUsageDescription: 输错密码时录下现场声音，用于「闯入者」记录。
         UILaunchStoryboardName: LaunchScreen
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false

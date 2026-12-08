@@ -1,6 +1,8 @@
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
+import AVFoundation
+import Photos
 
 struct SettingsView: View {
     @EnvironmentObject private var app: AppState
@@ -56,7 +58,7 @@ struct SettingsView: View {
                 .listRowBackground(Color(.secondarySystemBackground))
 
                 Section {
-                    Toggle("输错密码时抓拍", isOn: Binding(
+                    Toggle("输错密码时录像", isOn: Binding(
                         get: { app.captureIntruder },
                         set: { app.setCaptureIntruder($0) }
                     ))
@@ -66,17 +68,29 @@ struct SettingsView: View {
                         HStack {
                             Text("闯入者记录").foregroundColor(.primary)
                             Spacer()
-                            Text("\(intruders.items.count) 张").foregroundColor(.secondary)
+                            Text("\(intruders.items.count) 条").foregroundColor(.secondary)
                             Image(systemName: "chevron.right")
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundColor(.secondary)
                         }
                     }
-                    Text("输错一次就抓一张，存在独立的加密目录里，不用解锁也能写。")
+                    Text("输错一次就录一段 9 秒短片（带声音），存在独立的加密目录里，不用解锁也能写。")
                         .font(.system(size: 12))
                         .foregroundColor(.secondary)
                 } header: {
                     Text("闯入者")
+                }
+                .listRowBackground(Color(.secondarySystemBackground))
+
+                Section {
+                    PermissionRow(kind: .camera)
+                    PermissionRow(kind: .microphone)
+                    PermissionRow(kind: .photos)
+                } header: {
+                    Text("权限管理")
+                } footer: {
+                    Text("相机和麦克风用于输错密码时的闯入者录像；相册权限只在删除或导出系统相册原图时才会用到。被拒绝后只能在系统设置里改，App 内不会再弹窗。")
+                        .font(.system(size: 12))
                 }
                 .listRowBackground(Color(.secondarySystemBackground))
 
@@ -448,5 +462,119 @@ extension Bundle {
     }
     var buildVersion: String {
         object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"
+    }
+}
+
+// MARK: - 权限管理
+
+struct PermissionRow: View {
+    enum Kind {
+        case camera, microphone, photos
+
+        var title: String {
+            switch self {
+            case .camera: return "相机"
+            case .microphone: return "麦克风"
+            case .photos: return "相册"
+            }
+        }
+
+        var icon: String {
+            switch self {
+            case .camera: return "camera"
+            case .microphone: return "mic"
+            case .photos: return "photo.on.rectangle"
+            }
+        }
+    }
+
+    enum AccessState { case allowed, denied, askable }
+
+    let kind: Kind
+
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var state: AccessState = .askable
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: kind.icon)
+                .font(.system(size: 15))
+                .foregroundColor(.secondary)
+                .frame(width: 22)
+            Text(kind.title)
+            Spacer()
+            Text(statusText)
+                .font(.system(size: 13))
+                .foregroundColor(.secondary)
+            switch state {
+            case .askable:
+                Button("请求") { request() }
+                    .font(.system(size: 13))
+                    .buttonStyle(.borderless)
+            case .denied:
+                Button("去设置") { openSettings() }
+                    .font(.system(size: 13))
+                    .buttonStyle(.borderless)
+            case .allowed:
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 14))
+                    .foregroundColor(.green)
+            }
+        }
+        .onAppear { refresh() }
+        .onChange(of: scenePhase) { _ in refresh() }
+    }
+
+    private var statusText: String {
+        switch state {
+        case .allowed: return "已允许"
+        case .denied: return "未允许"
+        case .askable: return "未询问"
+        }
+    }
+
+    private func refresh() {
+        switch kind {
+        case .camera:
+            switch AVCaptureDevice.authorizationStatus(for: .video) {
+            case .authorized: state = .allowed
+            case .notDetermined: state = .askable
+            default: state = .denied
+            }
+        case .microphone:
+            switch AVCaptureDevice.authorizationStatus(for: .audio) {
+            case .authorized: state = .allowed
+            case .notDetermined: state = .askable
+            default: state = .denied
+            }
+        case .photos:
+            switch PHPhotoLibrary.authorizationStatus(for: .readWrite) {
+            case .authorized, .limited: state = .allowed
+            case .notDetermined: state = .askable
+            default: state = .denied
+            }
+        }
+    }
+
+    private func request() {
+        switch kind {
+        case .camera:
+            AVCaptureDevice.requestAccess(for: .video) { _ in
+                DispatchQueue.main.async { refresh() }
+            }
+        case .microphone:
+            AVCaptureDevice.requestAccess(for: .audio) { _ in
+                DispatchQueue.main.async { refresh() }
+            }
+        case .photos:
+            PHPhotoLibrary.requestAuthorization(for: .readWrite) { _ in
+                DispatchQueue.main.async { refresh() }
+            }
+        }
+    }
+
+    private func openSettings() {
+        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+        UIApplication.shared.open(url)
     }
 }

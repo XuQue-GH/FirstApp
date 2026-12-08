@@ -16,16 +16,20 @@ final class IntruderCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     private var grabHandler: ((UIImage?) -> Void)?
     private var grabStart: Date?
 
-    // 录像（测试版）
+    // 录像
     private var writer: AVAssetWriter?
     private var writerInput: AVAssetWriterInput?
+    private var audioWriterInput: AVAssetWriterInput?
     private var adaptor: AVAssetWriterInputPixelBufferAdaptor?
     private var videoHandler: ((URL?) -> Void)?
     private var videoStart: CMTime?
     private var videoOutputURL: URL?
     private var recordStart: Date?
-    private var recordSeconds: Double = 2
+    private var recordSeconds: Double = 9
     private var finishing = false
+    private var recording = false
+    private var audioOutput: AVCaptureAudioDataOutput?
+    private var audioInputAdded = false
 
     override init() {
         super.init()
@@ -86,23 +90,56 @@ final class IntruderCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
                 connection.videoOrientation = .portrait
             }
         }
+        audioInputAdded = false
+        if AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
+           let audioDevice = AVCaptureDevice.default(for: .audio),
+           let audioInput = try? AVCaptureDeviceInput(device: audioDevice),
+           session.canAddInput(audioInput) {
+            session.addInput(audioInput)
+            audioInputAdded = true
+        }
+
+        let microphoneOutput = AVCaptureAudioDataOutput()
+        microphoneOutput.setSampleBufferDelegate(self, queue: videoQueue)
+        if audioInputAdded, session.canAddOutput(microphoneOutput) {
+            session.addOutput(microphoneOutput)
+            audioOutput = microphoneOutput
+        }
+
         session.commitConfiguration()
     }
 
-    // MARK: 录像（测试版）
+    /// 用户在设置里改了麦克风权限就重建一次会话
+    private func reconfigureIfAuthorizationChanged() {
+        let micOK = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        guard configured, micOK != audioInputAdded else { return }
+        if session.isRunning { session.stopRunning() }
+        session.beginConfiguration()
+        for input in session.inputs { session.removeInput(input) }
+        for output in session.outputs { session.removeOutput(output) }
+        session.commitConfiguration()
+        audioOutput = nil
+        configured = false
+    }
 
-    /// 启动会话并录一段无声 H.264；暖机 0.5 秒后开始，录满 seconds 落盘
-    func recordVideo(seconds: Double = 2, completion: @escaping (URL?) -> Void) {
+    // MARK: 录像
+
+    /// 启动会话录一段带声音的 H.264；暖机 0.5 秒后开始，录满 seconds 落盘
+    func recordVideo(seconds: Double = 9, completion: @escaping (URL?) -> Void) {
         guard isAuthorized else {
             completion(nil)
             return
         }
         sessionQueue.async { [weak self] in
             guard let self else { return }
+            guard !self.recording else { return }
+            self.recording = true
+            self.reconfigureIfAuthorizationChanged()
             self.configureIfNeeded()
             self.videoQueue.async {
                 self.writer = nil
                 self.writerInput = nil
+                self.audioWriterInput = nil
                 self.adaptor = nil
                 self.videoStart = nil
                 self.videoOutputURL = nil
@@ -117,13 +154,17 @@ final class IntruderCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             self.sessionQueue.asyncAfter(deadline: .now() + seconds + 1.6) { [weak self] in
                 guard let self else { return }
                 self.videoQueue.async {
-                    if let pending = self.videoHandler, self.writer == nil {
-                        self.videoHandler = nil
-                        self.recordStart = nil
-                        pending(nil)
-                        self.sessionQueue.async {
-                            if self.session.isRunning { self.session.stopRunning() }
-                        }
+                    guard let pending = self.videoHandler else { return }
+                    if let url = self.videoOutputURL, self.writer != nil {
+                        self.finishVideo(url: url, handler: pending)
+                        return
+                    }
+                    self.videoHandler = nil
+                    self.recordStart = nil
+                    self.recording = false
+                    pending(nil)
+                    self.sessionQueue.async {
+                        if self.session.isRunning { self.session.stopRunning() }
                     }
                 }
             }
@@ -140,6 +181,7 @@ final class IntruderCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         }
         sessionQueue.async { [weak self] in
             guard let self else { return }
+            self.reconfigureIfAuthorizationChanged()
             self.configureIfNeeded()
             self.videoQueue.async {
                 self.grabStart = Date()
@@ -172,6 +214,7 @@ final class IntruderCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
                 self.grabStart = nil
                 self.videoHandler = nil
                 self.recordStart = nil
+                self.recording = false
             }
             if self.session.isRunning { self.session.stopRunning() }
         }
@@ -182,6 +225,11 @@ final class IntruderCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     func captureOutput(_ output: AVCaptureOutput,
                        didOutput sampleBuffer: CMSampleBuffer,
                        from connection: AVCaptureConnection) {
+        if output is AVCaptureAudioDataOutput {
+            handleAudioSample(sampleBuffer)
+            return
+        }
+
         if videoHandler != nil {
             handleVideoFrame(sampleBuffer)
             return
@@ -251,6 +299,13 @@ final class IntruderCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         }
     }
 
+    private func handleAudioSample(_ sampleBuffer: CMSampleBuffer) {
+        guard let audioWriterInput, let start = videoStart, !finishing else { return }
+        let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        guard pts >= start, audioWriterInput.isReadyForMoreMediaData else { return }
+        audioWriterInput.append(sampleBuffer)
+    }
+
     private func startWriter(with buffer: CVPixelBuffer) {
         let width = CVPixelBufferGetWidth(buffer)
         let height = CVPixelBufferGetHeight(buffer)
@@ -285,6 +340,21 @@ final class IntruderCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         guard w.canAdd(input) else { return }
         w.add(input)
 
+        if AVCaptureDevice.authorizationStatus(for: .audio) == .authorized {
+            let audioSettings: [String: Any] = [
+                AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
+                AVSampleRateKey: 44100,
+                AVNumberOfChannelsKey: 1,
+                AVEncoderBitRateKey: 96000
+            ]
+            let au = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
+            au.expectsMediaDataInRealTime = true
+            if w.canAdd(au) {
+                w.add(au)
+                audioWriterInput = au
+            }
+        }
+
         writer = w
         writerInput = input
         adaptor = adapter
@@ -294,10 +364,12 @@ final class IntruderCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     private func finishVideo(url: URL, handler: @escaping (URL?) -> Void) {
         guard let writer, let input = writerInput else { return }
         finishing = true
+        recording = false
         videoHandler = nil
         recordStart = nil
         videoStart = nil
         input.markAsFinished()
+        audioWriterInput?.markAsFinished()
         writer.finishWriting { [weak self] in
             guard let self else { return }
             let ok = writer.status == .completed
@@ -305,6 +377,7 @@ final class IntruderCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             self.videoQueue.async {
                 self.writer = nil
                 self.writerInput = nil
+                self.audioWriterInput = nil
                 self.adaptor = nil
                 self.videoOutputURL = nil
                 self.finishing = false

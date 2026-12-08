@@ -20,8 +20,8 @@ targets:
         CFBundleDevelopmentRegion: zh-Hans
         CFBundleLocalizations:
           - zh-Hans
-        CFBundleShortVersionString: "1.1.0"
-        CFBundleVersion: "40"
+        CFBundleShortVersionString: "1.2.0"
+        CFBundleVersion: "41"
         NSCameraUsageDescription: 用于在输错密码时记录取用者，以及直接拍照存入保险箱。
         NSPhotoLibraryUsageDescription: 导入照片后，如果你选择删掉系统相册里的原图，需要这个权限；不删原图可以不给。
         NSPhotoLibraryAddUsageDescription: 把照片导出回系统相册时需要。
@@ -34,9 +34,9 @@ targets:
         ITSAppUsesNonExemptEncryption: false
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.personal.privatealbum.vt
-        MARKETING_VERSION: "1.1.0"
-        CURRENT_PROJECT_VERSION: "40"
+        PRODUCT_BUNDLE_IDENTIFIER: com.personal.privatealbum
+        MARKETING_VERSION: "1.2.0"
+        CURRENT_PROJECT_VERSION: "41"
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "5.0"
         CODE_SIGN_IDENTITY: ""

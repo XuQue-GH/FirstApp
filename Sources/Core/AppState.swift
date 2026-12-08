@@ -142,10 +142,10 @@ final class AppState: ObservableObject {
         }
     }
 
-    /// 输错一次就录一段 2 秒无声短片，存进「闯入者」（测试分支）
+    /// 输错一次就录一段 9 秒带声音的短片，存进「闯入者」
     private func captureIntruderShot() {
         guard captureIntruder, IntruderCamera.shared.isAuthorized else { return }
-        IntruderCamera.shared.recordVideo(seconds: 2) { url in
+        IntruderCamera.shared.recordVideo(seconds: 9) { url in
             guard let url, let data = try? Data(contentsOf: url), !data.isEmpty else { return }
             IntruderStore.shared.add(data, kind: .video)
             try? FileManager.default.removeItem(at: url)

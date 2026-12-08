@@ -3,8 +3,26 @@ import UIKit
 import CryptoKit
 
 struct IntruderShot: Codable, Identifiable, Equatable {
+    enum Kind: String, Codable { case photo, video }
+
     var id: String
     var createdAt: Date
+    var kind: Kind = .photo
+
+    init(id: String, createdAt: Date, kind: Kind = .photo) {
+        self.id = id
+        self.createdAt = createdAt
+        self.kind = kind
+    }
+
+    enum CodingKeys: String, CodingKey { case id, createdAt, kind }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
+        kind = (try? container.decode(Kind.self, forKey: .kind)) ?? .photo
+    }
 }
 
 /// 闯入者照片的独立加密仓库。
@@ -76,7 +94,7 @@ final class IntruderStore: ObservableObject {
     private func fileURL(_ id: String) -> URL { root.appendingPathComponent("\(id).bin") }
 
     @discardableResult
-    func add(_ data: Data) -> Bool {
+    func add(_ data: Data, kind: IntruderShot.Kind = .photo) -> Bool {
         guard let k = key, !data.isEmpty else { return false }
         let id = UUID().uuidString
         let cipher = VaultCrypto.encrypt(data, key: k)
@@ -86,16 +104,37 @@ final class IntruderStore: ObservableObject {
         } catch {
             return false
         }
-        items.insert(IntruderShot(id: id, createdAt: Date()), at: 0)
+        items.insert(IntruderShot(id: id, createdAt: Date(), kind: kind), at: 0)
         persist()
         return true
     }
 
     func image(for shot: IntruderShot) -> UIImage? {
+        guard shot.kind == .photo, let plain = decryptedData(for: shot) else { return nil }
+        return UIImage(data: plain)
+    }
+
+    private func decryptedData(for shot: IntruderShot) -> Data? {
         guard let k = key,
               let cipher = try? Data(contentsOf: fileURL(shot.id)),
               let plain = VaultCrypto.decrypt(cipher, key: k) else { return nil }
-        return UIImage(data: plain)
+        return plain
+    }
+
+    /// 解密到临时文件给 AVPlayer 播，用完删
+    func videoTempURL(for shot: IntruderShot) -> URL? {
+        guard shot.kind == .video, let plain = decryptedData(for: shot) else { return nil }
+        let url = fm.temporaryDirectory.appendingPathComponent("intruder-\(shot.id).mp4")
+        do {
+            try plain.write(to: url, options: .atomic)
+            return url
+        } catch {
+            return nil
+        }
+    }
+
+    func removeTempFile(_ url: URL) {
+        try? fm.removeItem(at: url)
     }
 
     func delete(_ shot: IntruderShot) {

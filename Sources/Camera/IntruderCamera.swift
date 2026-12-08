@@ -16,6 +16,17 @@ final class IntruderCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     private var grabHandler: ((UIImage?) -> Void)?
     private var grabStart: Date?
 
+    // 录像（测试版）
+    private var writer: AVAssetWriter?
+    private var writerInput: AVAssetWriterInput?
+    private var adaptor: AVAssetWriterInputPixelBufferAdaptor?
+    private var videoHandler: ((URL?) -> Void)?
+    private var videoStart: CMTime?
+    private var videoOutputURL: URL?
+    private var recordStart: Date?
+    private var recordSeconds: Double = 2
+    private var finishing = false
+
     override init() {
         super.init()
     }
@@ -78,6 +89,47 @@ final class IntruderCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         session.commitConfiguration()
     }
 
+    // MARK: 录像（测试版）
+
+    /// 启动会话并录一段无声 H.264；暖机 0.5 秒后开始，录满 seconds 落盘
+    func recordVideo(seconds: Double = 2, completion: @escaping (URL?) -> Void) {
+        guard isAuthorized else {
+            completion(nil)
+            return
+        }
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+            self.configureIfNeeded()
+            self.videoQueue.async {
+                self.writer = nil
+                self.writerInput = nil
+                self.adaptor = nil
+                self.videoStart = nil
+                self.videoOutputURL = nil
+                self.finishing = false
+                self.recordSeconds = seconds
+                self.recordStart = Date()
+                self.videoHandler = completion
+            }
+            if !self.session.isRunning {
+                self.session.startRunning()
+            }
+            self.sessionQueue.asyncAfter(deadline: .now() + seconds + 1.6) { [weak self] in
+                guard let self else { return }
+                self.videoQueue.async {
+                    if let pending = self.videoHandler, self.writer == nil {
+                        self.videoHandler = nil
+                        self.recordStart = nil
+                        pending(nil)
+                        self.sessionQueue.async {
+                            if self.session.isRunning { self.session.stopRunning() }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // MARK: 抓拍
 
     /// 启动会话并抓一帧；3.2 秒内抓不到就回调 nil
@@ -118,6 +170,8 @@ final class IntruderCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             self.videoQueue.async {
                 self.grabHandler = nil
                 self.grabStart = nil
+                self.videoHandler = nil
+                self.recordStart = nil
             }
             if self.session.isRunning { self.session.stopRunning() }
         }
@@ -128,6 +182,11 @@ final class IntruderCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     func captureOutput(_ output: AVCaptureOutput,
                        didOutput sampleBuffer: CMSampleBuffer,
                        from connection: AVCaptureConnection) {
+        if videoHandler != nil {
+            handleVideoFrame(sampleBuffer)
+            return
+        }
+
         guard let handler = grabHandler, let started = grabStart else { return }
         let elapsed = Date().timeIntervalSince(started)
 
@@ -151,6 +210,106 @@ final class IntruderCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
 
         sessionQueue.async {
             if self.session.isRunning { self.session.stopRunning() }
+        }
+    }
+
+    // MARK: 录像帧处理
+
+    private func handleVideoFrame(_ sampleBuffer: CMSampleBuffer) {
+        guard let handler = videoHandler, let started = recordStart else { return }
+        let elapsed = Date().timeIntervalSince(started)
+
+        // 暖机阶段不收
+        guard elapsed >= 0.5 else { return }
+        guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+
+        if writer == nil {
+            // 还没出亮度，先别起 writer；超过 1.2 秒就凑合开始
+            if elapsed < 1.2, isNearlyBlack(pixelBuffer) { return }
+            startWriter(with: pixelBuffer)
+        }
+        guard let writer, let input = writerInput, let adaptor, let url = videoOutputURL else { return }
+
+        let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        if videoStart == nil {
+            guard writer.startWriting() else {
+                videoHandler = nil
+                recordStart = nil
+                DispatchQueue.main.async { handler(nil) }
+                return
+            }
+            writer.startSession(atSourceTime: pts)
+            videoStart = pts
+        }
+
+        if !finishing, elapsed < 0.5 + recordSeconds {
+            if input.isReadyForMoreMediaData {
+                adaptor.append(pixelBuffer, withPresentationTime: pts)
+            }
+        } else if !finishing {
+            finishVideo(url: url, handler: handler)
+        }
+    }
+
+    private func startWriter(with buffer: CVPixelBuffer) {
+        let width = CVPixelBufferGetWidth(buffer)
+        let height = CVPixelBufferGetHeight(buffer)
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Intruder-\(UUID().uuidString).mp4")
+        guard let w = try? AVAssetWriter(outputURL: url, fileType: .mp4) else { return }
+
+        var settings: [String: Any] = [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: width,
+            AVVideoHeightKey: height
+        ]
+        settings[AVVideoCompressionPropertiesKey] = [
+            AVVideoAverageBitRateKey: 2_000_000,
+            AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel
+        ]
+
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
+        input.expectsMediaDataInRealTime = true
+        // 数据口若没跟着竖屏转，这里补一个 90° 变换
+        if width > height {
+            input.transform = CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: CGFloat(height), ty: 0)
+        }
+
+        let attributes: [String: Any] = [
+            kCVPixelBufferPixelFormatTypeKey as String: Int(kCVPixelFormatType_32BGRA),
+            kCVPixelBufferWidthKey as String: width,
+            kCVPixelBufferHeightKey as String: height
+        ]
+        let adapter = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input,
+                                                           sourcePixelBufferAttributes: attributes)
+        guard w.canAdd(input) else { return }
+        w.add(input)
+
+        writer = w
+        writerInput = input
+        adaptor = adapter
+        videoOutputURL = url
+    }
+
+    private func finishVideo(url: URL, handler: @escaping (URL?) -> Void) {
+        guard let writer, let input = writerInput else { return }
+        finishing = true
+        videoHandler = nil
+        recordStart = nil
+        videoStart = nil
+        input.markAsFinished()
+        writer.finishWriting { [weak self] in
+            guard let self else { return }
+            let ok = writer.status == .completed
+            DispatchQueue.main.async { handler(ok ? url : nil) }
+            self.videoQueue.async {
+                self.writer = nil
+                self.writerInput = nil
+                self.adaptor = nil
+                self.videoOutputURL = nil
+                self.finishing = false
+                if self.session.isRunning { self.session.stopRunning() }
+            }
         }
     }
 

@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import AVFoundation
 
 struct IntruderGridView: View {
     @Environment(\.dismiss) private var dismiss
@@ -82,7 +83,22 @@ struct IntruderThumb: View {
     var body: some View {
         ZStack {
             Rectangle().fill(Color(white: 0.12))
-            if let image {
+            if shot.kind == .video {
+                Image(systemName: "play.fill")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.55))
+                VStack {
+                    Spacer()
+                    HStack {
+                        Spacer()
+                        Image(systemName: "video.fill")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundColor(.white.opacity(0.7))
+                            .padding(5)
+                    }
+                }
+                .padding(4)
+            } else if let image {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
@@ -91,6 +107,7 @@ struct IntruderThumb: View {
         .aspectRatio(1, contentMode: .fit)
         .clipped()
         .task(id: shot.id) {
+            guard shot.kind == .photo else { return }
             if image == nil {
                 image = await Task.detached(priority: .userInitiated) { store.image(for: shot) }.value
             }
@@ -117,7 +134,9 @@ struct IntruderFullView: View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            if let image {
+            if shot.kind == .video {
+                IntruderVideoView(store: store, shot: shot)
+            } else if let image {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFit()
@@ -156,6 +175,7 @@ struct IntruderFullView: View {
         }
         .preferredColorScheme(.dark)
         .task(id: shot.id) {
+            guard shot.kind == .photo else { return }
             image = await Task.detached(priority: .userInitiated) { store.image(for: shot) }.value
         }
         .confirmationDialog("删除这张记录？", isPresented: $showDelete, titleVisibility: .visible) {
@@ -164,6 +184,75 @@ struct IntruderFullView: View {
                 dismiss()
             }
             Button("取消", role: .cancel) { }
+        }
+    }
+}
+
+
+/// 闯入者录像的极简播放器：点画面暂停/继续
+struct IntruderVideoView: View {
+    let store: IntruderStore
+    let shot: IntruderShot
+
+    @State private var player: AVPlayer?
+    @State private var isPlaying = false
+    @State private var tempURL: URL?
+    @State private var observer: NSKeyValueObservation?
+
+    var body: some View {
+        ZStack {
+            Color.black
+            if let player {
+                PlayerSurface(player: player)
+            } else {
+                ProgressView().tint(.white)
+            }
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture { toggle() }
+            if !isPlaying, player != nil {
+                Image(systemName: "play.fill")
+                    .font(.system(size: 26, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.9))
+                    .frame(width: 72, height: 72)
+                    .background(Circle().fill(Color.black.opacity(0.35)))
+                    .allowsHitTesting(false)
+            }
+        }
+        .task(id: shot.id) {
+            guard let url = await Task.detached(priority: .userInitiated) { store.videoTempURL(for: shot) }.value else { return }
+            tempURL = url
+            let made = AVPlayer(url: url)
+            observer = made.observe(\.timeControlStatus, options: [.new]) { observed, _ in
+                DispatchQueue.main.async {
+                    isPlaying = observed.timeControlStatus == .playing
+                }
+            }
+            player = made
+            made.play()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)) { _ in
+            player?.seek(to: .zero)
+            player?.pause()
+        }
+        .onDisappear {
+            observer?.invalidate()
+            observer = nil
+            player?.pause()
+            player = nil
+            if let tempURL {
+                store.removeTempFile(tempURL)
+            }
+            tempURL = nil
+        }
+    }
+
+    private func toggle() {
+        guard let player else { return }
+        if isPlaying {
+            player.pause()
+        } else {
+            player.play()
         }
     }
 }

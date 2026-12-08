@@ -4,6 +4,20 @@ import ImageIO
 import CryptoKit
 import AVFoundation
 
+/// 回收站保留天数。0 表示不自动清理。
+enum TrashRetention {
+    static let key = "trash.retentionDays"
+    static let defaultDays = 30
+
+    static var days: Int {
+        UserDefaults.standard.object(forKey: key) as? Int ?? defaultDays
+    }
+
+    static var deleteHint: String {
+        days == 0 ? "不会自动清理，需要手动清空回收站。" : "\(days) 天后才真正删除。"
+    }
+}
+
 struct Album: Codable, Identifiable, Equatable {
     var id: String
     var name: String
@@ -536,9 +550,11 @@ final class Vault: ObservableObject {
         persist()
     }
 
-    /// 回收站里超过 30 天的自动清掉
+    /// 回收站里超过设定的天数自动清掉；无限制时不动
     func purgeExpiredTrash() {
-        let cutoff = Date().addingTimeInterval(-30 * 24 * 3600)
+        let days = TrashRetention.days
+        guard days > 0 else { return }
+        let cutoff = Date().addingTimeInterval(-Double(days) * 24 * 3600)
         let expired = items.filter { item in
             if let t = item.trashedAt { return t < cutoff }
             return false

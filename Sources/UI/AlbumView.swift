@@ -273,7 +273,7 @@ struct AlbumListView: View {
                 }
                 Button("取消", role: .cancel) { deletingAlbum = nil }
             } message: {
-                Text("相册里的照片会进回收站，30 天后才真正删除。")
+                Text("相册里的照片会进回收站，" + TrashRetention.deleteHint)
             }
         }
     }
@@ -711,7 +711,7 @@ struct AlbumDetailView: View {
             }
             Button("取消", role: .cancel) { }
         } message: {
-            Text("会先放进回收站，30 天后才真正删除。")
+            Text("会先放进回收站，" + TrashRetention.deleteHint)
         }
     }
 

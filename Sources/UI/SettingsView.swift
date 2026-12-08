@@ -19,7 +19,7 @@ struct SettingsView: View {
     @State private var showImport = false
     @State private var backupTick = 0
     @AppStorage("appearance.mode") private var appearanceMode = "system"
-    @AppStorage("video.loud") private var loudVideo = true
+    @AppStorage(TrashRetention.key) private var trashDays = TrashRetention.defaultDays
 
     var body: some View {
         NavigationStack {
@@ -132,16 +132,30 @@ struct SettingsView: View {
                 } header: {
                     Text("存储")
                 } footer: {
-                    Text("回收站里的也算在占用里，30 天后自动清掉。")
+                    Text("回收站里的也算在占用里。")
                         .font(.system(size: 12))
                 }
 
                 Section {
-                    Toggle("静音也出声", isOn: $loudVideo)
+                    Picker("自动清理", selection: Binding(
+                        get: { trashDays },
+                        set: { days in
+                            trashDays = days
+                            vault.purgeExpiredTrash()
+                        }
+                    )) {
+                        Text("7 天").tag(7)
+                        Text("14 天").tag(14)
+                        Text("30 天").tag(30)
+                        Text("无限制").tag(0)
+                    }
+                    .pickerStyle(.segmented)
                 } header: {
-                    Text("视频播放")
+                    Text("回收站")
                 } footer: {
-                    Text("开着走媒体播放通道，静音开关也响，但播放中灵动岛会亮起音频活动；关掉后跟随静音开关，灵动岛保持干净，也不会打断别的音乐。")
+                    Text(trashDays == 0
+                         ? "不自动清理，回收站里的照片会一直留着，需要手动清空。"
+                         : "回收站里的照片超过 \(trashDays) 天自动清掉，也可以随时手动清空。")
                         .font(.system(size: 12))
                 }
 

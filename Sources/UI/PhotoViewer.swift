@@ -1,5 +1,6 @@
 import SwiftUI
 import AVKit
+import AVFoundation
 
 // MARK: - 大图
 
@@ -272,18 +273,41 @@ struct VideoPage: View {
             }
             let made = AVPlayer(url: url)
             player = made
+            // 静音开关也出声：走播放通道，离开这个页面再交还
+            PlaybackAudio.activate()
             made.play()
         }
         .onChange(of: app.obscured) { hidden in
             if hidden {
                 player?.pause()
+                PlaybackAudio.deactivate()
             } else {
+                PlaybackAudio.activate()
                 player?.play()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { note in
+            guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+            if type == .began {
+                player?.pause()
+            } else if type == .ended {
+                PlaybackAudio.activate()
+                player?.play()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { note in
+            guard let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+                  let reason = AVAudioSession.RouteChangeReason(rawValue: raw) else { return }
+            // 拔耳机就暂停，别突然外放
+            if reason == .oldDeviceUnavailable {
+                player?.pause()
             }
         }
         .onDisappear {
             player?.pause()
             player = nil
+            PlaybackAudio.deactivate()
             Vault.clearTempPlayback()
         }
     }

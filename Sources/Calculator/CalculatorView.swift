@@ -147,7 +147,7 @@ struct CalculatorView: View {
                 CalcKey(title: "÷", fill: palette.operatorFill, label: .white,
                         width: keySize, height: keySize,
                         action: { engine.setOp(.div) },
-                        longPressMin: 2.0,
+                        longPressMin: 1.5,
                         onLongPress: openCapture)
             }
             HStack(spacing: spacing) {
@@ -190,7 +190,7 @@ struct CalculatorView: View {
                 CalcKey(title: "=", fill: palette.operatorFill, label: .white,
                         width: keySize, height: keySize,
                         action: tapEquals,
-                        longPressMin: 2.0,
+                        longPressMin: 1.5,
                         onLongPress: longEquals)
             }
         }

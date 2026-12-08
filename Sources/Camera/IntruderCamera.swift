@@ -31,6 +31,16 @@ final class IntruderCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     private var audioOutput: AVCaptureAudioDataOutput?
     private var audioInputAdded = false
 
+    // 画面右下角烙日期时间
+    private let stampFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        return f
+    }()
+    private var stampSecond = -1
+    private var stampImage: UIImage?
+
     override init() {
         super.init()
     }
@@ -292,10 +302,64 @@ final class IntruderCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
 
         if !finishing, elapsed < 0.5 + recordSeconds {
             if input.isReadyForMoreMediaData {
+                drawStamp(on: pixelBuffer)
                 adaptor.append(pixelBuffer, withPresentationTime: pts)
             }
         } else if !finishing {
             finishVideo(url: url, handler: handler)
+        }
+    }
+
+    /// 每帧右下角画上当时的时间（秒级缓存文字图，避免每帧重排字）
+    private func drawStamp(on buffer: CVPixelBuffer) {
+        let now = Date()
+        let second = Int(now.timeIntervalSince1970)
+        if stampSecond != second || stampImage == nil {
+            stampSecond = second
+            stampImage = makeStampImage(text: stampFormatter.string(from: now))
+        }
+        guard let stamp = stampImage, let cgImage = stamp.cgImage else { return }
+
+        CVPixelBufferLockBaseAddress(buffer, [])
+        defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+
+        let width = CVPixelBufferGetWidth(buffer)
+        let height = CVPixelBufferGetHeight(buffer)
+        guard let base = CVPixelBufferGetBaseAddress(buffer),
+              let ctx = CGContext(data: base,
+                                  width: width,
+                                  height: height,
+                                  bitsPerComponent: 8,
+                                  bytesPerRow: CVPixelBufferGetBytesPerRow(buffer),
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return }
+
+        // 位图坐标原点在左下，翻一次让 y 从顶部算
+        ctx.translateBy(x: 0, y: CGFloat(height))
+        ctx.scaleBy(x: 1, y: -1)
+
+        let size = stamp.size
+        let rect = CGRect(x: 36,
+                          y: CGFloat(height) - size.height - 64,
+                          width: size.width,
+                          height: size.height)
+        ctx.interpolationQuality = .high
+        ctx.draw(cgImage, in: rect)
+    }
+
+    private func makeStampImage(text: String) -> UIImage {
+        let font = UIFont.monospacedDigitSystemFont(ofSize: 34, weight: .semibold)
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: UIColor.white
+        ]
+        let textSize = (text as NSString).size(withAttributes: attributes)
+        let size = CGSize(width: ceil(textSize.width) + 28, height: ceil(textSize.height) + 16)
+        let renderer = UIGraphicsImageRenderer(size: size)
+        return renderer.image { _ in
+            UIColor.black.withAlphaComponent(0.4).setFill()
+            UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 8).fill()
+            (text as NSString).draw(at: CGPoint(x: 14, y: 8), withAttributes: attributes)
         }
     }
 

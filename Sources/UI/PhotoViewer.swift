@@ -264,17 +264,51 @@ final class PlayerHostView: UIView {
     var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
 }
 
-/// 系统投屏按钮，放进「更多」弹层里
-struct RoutePickerView: UIViewRepresentable {
-    func makeUIView(context: Context) -> AVRoutePickerView {
-        let view = AVRoutePickerView()
-        view.tintColor = .white
-        view.activeTintColor = .white
-        view.prioritizesVideoDevices = true
-        return view
+/// 整行都能点的投屏行：图标在右，点文字也走同一个系统投屏面板
+final class AirPlayRowView: UIView, UIGestureRecognizerDelegate {
+    private let picker = AVRoutePickerView()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        picker.tintColor = .white
+        picker.activeTintColor = .white
+        picker.prioritizesVideoDevices = true
+        addSubview(picker)
+
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap))
+        tap.cancelsTouchesInView = false
+        tap.delegate = self
+        addGestureRecognizer(tap)
     }
 
-    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let side: CGFloat = 46
+        picker.frame = CGRect(x: bounds.width - side - 8,
+                              y: (bounds.height - side) / 2,
+                              width: side, height: side)
+    }
+
+    @objc private func handleTap() {
+        // AVRoutePickerView 没有公开的“打开面板”接口，借它内部按钮的点击动作
+        let button = picker.subviews.first(where: { $0 is UIButton }) as? UIButton
+            ?? picker.subviews.first(where: { $0 is UIControl }) as? UIControl
+        button?.sendActions(for: .touchUpInside)
+    }
+
+    // 图标本身用系统原生触摸，别被这层的点按重复触发
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        !picker.frame.contains(touch.location(in: self))
+    }
+}
+
+/// 系统投屏控件，靠在行尾、整行可点
+struct AirPlayRow: UIViewRepresentable {
+    func makeUIView(context: Context) -> AirPlayRowView { AirPlayRowView() }
+    func updateUIView(_ uiView: AirPlayRowView, context: Context) {}
 }
 
 /// 播放设置：倍速 + 投屏
@@ -332,17 +366,21 @@ struct VideoOptionsSheet: View {
                 .padding(.horizontal, 22)
                 .padding(.top, 20)
 
-            HStack {
-                Text("隔空播放")
-                    .font(.system(size: 15))
-                    .foregroundColor(.white.opacity(0.85))
-                Spacer()
-                RoutePickerView()
-                    .frame(width: 46, height: 46)
+            ZStack {
+                HStack {
+                    Text("隔空播放")
+                        .font(.system(size: 15))
+                        .foregroundColor(.white.opacity(0.85))
+                    Spacer()
+                }
+                .padding(.horizontal, 14)
+                .frame(maxWidth: .infinity)
+                .frame(height: 52)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.08)))
+
+                AirPlayRow()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .padding(.horizontal, 14)
-            .frame(height: 52)
-            .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.08)))
             .padding(.horizontal, 22)
             .padding(.top, 8)
 

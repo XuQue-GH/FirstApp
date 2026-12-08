@@ -37,7 +37,6 @@ struct SettingsView: View {
                 } header: {
                     Text("外观")
                 }
-                .listRowBackground(Color(.secondarySystemBackground))
 
                 Section {
                     Picker("自动上锁", selection: Binding(
@@ -51,11 +50,9 @@ struct SettingsView: View {
                     Text("切到后台立刻盖上计算器，离开超过这个时间回来就上锁。")
                         .font(.system(size: 12))
                         .foregroundColor(.secondary)
-                        .listRowBackground(Color(.secondarySystemBackground))
                 } header: {
                     Text("防偷看")
                 }
-                .listRowBackground(Color(.secondarySystemBackground))
 
                 Section {
                     Toggle("输错密码时录像", isOn: Binding(
@@ -80,7 +77,6 @@ struct SettingsView: View {
                 } header: {
                     Text("闯入者")
                 }
-                .listRowBackground(Color(.secondarySystemBackground))
 
                 Section {
                     PermissionRow(kind: .camera)
@@ -92,7 +88,6 @@ struct SettingsView: View {
                     Text("相机和麦克风用于输错密码时的闯入者录像；相册权限只在删除或导出系统相册原图时才会用到。被拒绝后只能在系统设置里改，App 内不会再弹窗。")
                         .font(.system(size: 12))
                 }
-                .listRowBackground(Color(.secondarySystemBackground))
 
                 Section {
                     Button("修改 6 位密码") { showChangePin = true }
@@ -114,7 +109,6 @@ struct SettingsView: View {
                     Text("假密码进去是另一套空相册，看不到这里的照片。")
                         .font(.system(size: 12))
                 }
-                .listRowBackground(Color(.secondarySystemBackground))
 
                 Section {
                     HStack {
@@ -141,7 +135,6 @@ struct SettingsView: View {
                     Text("回收站里的也算在占用里，30 天后自动清掉。")
                         .font(.system(size: 12))
                 }
-                .listRowBackground(Color(.secondarySystemBackground))
 
                 Section {
                     Toggle("静音也出声", isOn: $loudVideo)
@@ -151,7 +144,6 @@ struct SettingsView: View {
                     Text("开着走媒体播放通道，静音开关也响，但播放中灵动岛会亮起音频活动；关掉后跟随静音开关，灵动岛保持干净，也不会打断别的音乐。")
                         .font(.system(size: 12))
                 }
-                .listRowBackground(Color(.secondarySystemBackground))
 
                 Section {
                     Button("导出加密包") { showExport = true }
@@ -168,7 +160,6 @@ struct SettingsView: View {
                     Text("整库打成一个 .vault 文件，换手机、重装都能导回来。里面同样加密。")
                         .font(.system(size: 12))
                 }
-                .listRowBackground(Color(.secondarySystemBackground))
 
                 Section {
                     HStack {
@@ -193,7 +184,6 @@ struct SettingsView: View {
                     Text("照片以 AES-256-GCM 单独加密存放，密钥由 6 位密码派生，只在本机。\n全部离线，不联网。")
                         .font(.system(size: 12))
                 }
-                .listRowBackground(Color(.secondarySystemBackground))
             }
             .scrollContentBackground(.hidden)
             .background(Color(.systemBackground).ignoresSafeArea())

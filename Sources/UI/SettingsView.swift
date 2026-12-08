@@ -25,176 +25,14 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    Button("修改 6 位密码") { showChangePin = true }
-                    if app.vaultMode == .real {
-                        if app.hasDecoy {
-                            Button("修改假密码") { showDecoyPin = true }
-                            Button("关闭第二空间", role: .destructive) { showRemoveDecoy = true }
-                        } else {
-                            Button("设置假密码") { showDecoyPin = true }
-                        }
-                    }
-                    Button("重新生成恢复码") {
-                        recoveryCode = app.regenerateRecoveryCode()
-                        showRecoverySheet = true
-                    }
-                } header: {
-                    Text("密码")
-                } footer: {
-                    Text("假密码进去是另一套空相册，看不到这里的照片。")
-                        .font(.system(size: 12))
-                }
-
-                Section {
-                    Picker("自动上锁", selection: Binding(
-                        get: { app.autoLockSeconds },
-                        set: { app.setAutoLock($0) }
-                    )) {
-                        Text("10 秒").tag(10.0)
-                        Text("20 秒").tag(20.0)
-                        Text("30 秒").tag(30.0)
-                    }
-                    Toggle("输错密码时录像", isOn: Binding(
-                        get: { app.captureIntruder },
-                        set: { app.setCaptureIntruder($0) }
-                    ))
-                    Button {
-                        showIntruders = true
-                    } label: {
-                        HStack {
-                            Text("闯入者记录").foregroundColor(.primary)
-                            Spacer()
-                            Text("\(intruders.items.count) 条").foregroundColor(.secondary)
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundColor(.secondary)
-                        }
-                    }
-                } header: {
-                    Text("防偷看与闯入者")
-                } footer: {
-                    Text("切到后台立刻盖上计算器，离开超过设定时间回来就上锁。输错一次录一段 9 秒短片（带声音），存在独立的加密目录里，不用解锁也能写。")
-                        .font(.system(size: 12))
-                }
-
-                Section {
-                    Picker("外观", selection: $appearanceMode) {
-                        Text("跟随系统").tag("system")
-                        Text("浅色").tag("light")
-                        Text("深色").tag("dark")
-                    }
-                    .pickerStyle(.segmented)
-                } header: {
-                    Text("外观")
-                } footer: {
-                    Text("跟随系统最不容易露馅。手动固定后，计算器会在手机的浅色模式里显示深色，旁人一看就不对。")
-                        .font(.system(size: 12))
-                }
-
-                Section {
-                    HStack {
-                        Text("已加密照片")
-                        Spacer()
-                        Text("\(vault.liveItems.count) 张").foregroundColor(.secondary)
-                    }
-                    HStack {
-                        Text("占用空间")
-                        Spacer()
-                        Text(vault.totalSizeText).foregroundColor(.secondary)
-                    }
-                    ForEach(vault.albums) { album in
-                        HStack {
-                            Text(album.name)
-                            Spacer()
-                            Text(vault.sizeText(for: album.id)).foregroundColor(.secondary)
-                        }
-                        .font(.system(size: 14))
-                    }
-                    Picker("自动清理", selection: Binding(
-                        get: { trashDays },
-                        set: { days in
-                            trashDays = days
-                            vault.purgeExpiredTrash()
-                        }
-                    )) {
-                        Text("7 天").tag(7)
-                        Text("14 天").tag(14)
-                        Text("30 天").tag(30)
-                        Text("无限制").tag(0)
-                    }
-                    .pickerStyle(.segmented)
-                    Button {
-                        showTrash = true
-                    } label: {
-                        HStack {
-                            Text("回收站").foregroundColor(.primary)
-                            Spacer()
-                            Text("\(vault.trashedItems.count) 张").foregroundColor(.secondary)
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundColor(.secondary)
-                        }
-                    }
-                } header: {
-                    Text("存储与回收站")
-                } footer: {
-                    Text(trashDays == 0
-                         ? "回收站里的也算在占用里；当前不自动清理，需要手动清空。"
-                         : "回收站里的也算在占用里，超过 \(trashDays) 天自动清掉，也可以随时手动清空。")
-                        .font(.system(size: 12))
-                }
-
-                Section {
-                    PermissionRow(kind: .camera)
-                    PermissionRow(kind: .microphone)
-                    PermissionRow(kind: .photos)
-                } header: {
-                    Text("权限管理")
-                } footer: {
-                    Text("相机和麦克风用于输错密码时的闯入者录像；相册权限只在删除或导出系统相册原图时才会用到。被拒绝后只能在系统设置里改，App 内不会再弹窗。")
-                        .font(.system(size: 12))
-                }
-
-                Section {
-                    Button("导出加密包") { showExport = true }
-                    Button("导入加密包") { showImport = true }
-                    HStack {
-                        Text("上次备份")
-                        Spacer()
-                        Text(BackupState.summary).foregroundColor(.secondary)
-                    }
-                    .id(backupTick)
-                } header: {
-                    Text("备份与迁移")
-                } footer: {
-                    Text("整库打成一个 .vault 文件，换手机、重装都能导回来。里面同样加密。")
-                        .font(.system(size: 12))
-                }
-
-                Section {
-                    HStack {
-                        Text("当前空间")
-                        Spacer()
-                        Text(app.vaultMode == .real ? "主空间" : "第二空间")
-                            .foregroundColor(.secondary)
-                    }
-                    HStack {
-                        Text("版本")
-                        Spacer()
-                        Text("\(Bundle.main.shortVersion) · PrivateAlbum").foregroundColor(.secondary)
-                    }
-                    HStack {
-                        Text("内部版本")
-                        Spacer()
-                        Text(Bundle.main.buildVersion).foregroundColor(.secondary)
-                    }
-                } header: {
-                    Text("关于")
-                } footer: {
-                    Text("照片以 AES-256-GCM 单独加密存放，密钥由 6 位密码派生，只在本机。\n全部离线，不联网。")
-                        .font(.system(size: 12))
-                }
+                passwordSection
+                privacySection
+                appearanceSection
+                storageSection
+                permissionsSection
+                backupSection
+                aboutSection
+            }
             .scrollContentBackground(.hidden)
             .background(Color(.systemGroupedBackground).ignoresSafeArea())
             .navigationTitle("设置")
@@ -231,6 +69,198 @@ struct SettingsView: View {
                 Text("假密码会失效，第二空间里的照片不会被删除，但需要重新设置假密码才能再进去。")
             }
         }
+    }
+
+    // MARK: 分组
+
+    private var passwordSection: some View {
+        Section {
+            Button("修改 6 位密码") { showChangePin = true }
+            if app.vaultMode == .real {
+                if app.hasDecoy {
+                    Button("修改假密码") { showDecoyPin = true }
+                    Button("关闭第二空间", role: .destructive) { showRemoveDecoy = true }
+                } else {
+                    Button("设置假密码") { showDecoyPin = true }
+                }
+            }
+            Button("重新生成恢复码") {
+                recoveryCode = app.regenerateRecoveryCode()
+                showRecoverySheet = true
+            }
+        } header: {
+            Text("密码")
+        } footer: {
+            Text("假密码进去是另一套空相册，看不到这里的照片。")
+                .font(.system(size: 12))
+        }
+    }
+
+    private var privacySection: some View {
+        Section {
+            Picker("自动上锁", selection: autoLockBinding) {
+                Text("10 秒").tag(10.0)
+                Text("20 秒").tag(20.0)
+                Text("30 秒").tag(30.0)
+            }
+            Toggle("输错密码时录像", isOn: captureBinding)
+            Button {
+                showIntruders = true
+            } label: {
+                HStack {
+                    Text("闯入者记录").foregroundColor(.primary)
+                    Spacer()
+                    Text("\(intruders.items.count) 条").foregroundColor(.secondary)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(.secondary)
+                }
+            }
+        } header: {
+            Text("防偷看与闯入者")
+        } footer: {
+            Text("切到后台立刻盖上计算器，离开超过设定时间回来就上锁。输错一次录一段 9 秒短片（带声音），存在独立的加密目录里，不用解锁也能写。")
+                .font(.system(size: 12))
+        }
+    }
+
+    private var appearanceSection: some View {
+        Section {
+            Picker("外观", selection: $appearanceMode) {
+                Text("跟随系统").tag("system")
+                Text("浅色").tag("light")
+                Text("深色").tag("dark")
+            }
+            .pickerStyle(.segmented)
+        } header: {
+            Text("外观")
+        } footer: {
+            Text("跟随系统最不容易露馅。手动固定后，计算器会在手机的浅色模式里显示深色，旁人一看就不对。")
+                .font(.system(size: 12))
+        }
+    }
+
+    private var storageSection: some View {
+        Section {
+            HStack {
+                Text("已加密照片")
+                Spacer()
+                Text("\(vault.liveItems.count) 张").foregroundColor(.secondary)
+            }
+            HStack {
+                Text("占用空间")
+                Spacer()
+                Text(vault.totalSizeText).foregroundColor(.secondary)
+            }
+            ForEach(vault.albums) { album in
+                HStack {
+                    Text(album.name)
+                    Spacer()
+                    Text(vault.sizeText(for: album.id)).foregroundColor(.secondary)
+                }
+                .font(.system(size: 14))
+            }
+            Picker("自动清理", selection: trashBinding) {
+                Text("7 天").tag(7)
+                Text("14 天").tag(14)
+                Text("30 天").tag(30)
+                Text("无限制").tag(0)
+            }
+            .pickerStyle(.segmented)
+            Button {
+                showTrash = true
+            } label: {
+                HStack {
+                    Text("回收站").foregroundColor(.primary)
+                    Spacer()
+                    Text("\(vault.trashedItems.count) 张").foregroundColor(.secondary)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(.secondary)
+                }
+            }
+        } header: {
+            Text("存储与回收站")
+        } footer: {
+            Text(trashDays == 0
+                 ? "回收站里的也算在占用里；当前不自动清理，需要手动清空。"
+                 : "回收站里的也算在占用里，超过 \(trashDays) 天自动清掉，也可以随时手动清空。")
+                .font(.system(size: 12))
+        }
+    }
+
+    private var permissionsSection: some View {
+        Section {
+            PermissionRow(kind: .camera)
+            PermissionRow(kind: .microphone)
+            PermissionRow(kind: .photos)
+        } header: {
+            Text("权限管理")
+        } footer: {
+            Text("相机和麦克风用于输错密码时的闯入者录像；相册权限只在删除或导出系统相册原图时才会用到。被拒绝后只能在系统设置里改，App 内不会再弹窗。")
+                .font(.system(size: 12))
+        }
+    }
+
+    private var backupSection: some View {
+        Section {
+            Button("导出加密包") { showExport = true }
+            Button("导入加密包") { showImport = true }
+            HStack {
+                Text("上次备份")
+                Spacer()
+                Text(BackupState.summary).foregroundColor(.secondary)
+            }
+            .id(backupTick)
+        } header: {
+            Text("备份与迁移")
+        } footer: {
+            Text("整库打成一个 .vault 文件，换手机、重装都能导回来。里面同样加密。")
+                .font(.system(size: 12))
+        }
+    }
+
+    private var aboutSection: some View {
+        Section {
+            HStack {
+                Text("当前空间")
+                Spacer()
+                Text(app.vaultMode == .real ? "主空间" : "第二空间")
+                    .foregroundColor(.secondary)
+            }
+            HStack {
+                Text("版本")
+                Spacer()
+                Text("\(Bundle.main.shortVersion) · PrivateAlbum").foregroundColor(.secondary)
+            }
+            HStack {
+                Text("内部版本")
+                Spacer()
+                Text(Bundle.main.buildVersion).foregroundColor(.secondary)
+            }
+        } header: {
+            Text("关于")
+        } footer: {
+            Text("照片以 AES-256-GCM 单独加密存放，密钥由 6 位密码派生，只在本机。\n全部离线，不联网。")
+                .font(.system(size: 12))
+        }
+    }
+
+    // MARK: 绑定
+
+    private var autoLockBinding: Binding<Double> {
+        Binding(get: { app.autoLockSeconds }, set: { app.setAutoLock($0) })
+    }
+
+    private var captureBinding: Binding<Bool> {
+        Binding(get: { app.captureIntruder }, set: { app.setCaptureIntruder($0) })
+    }
+
+    private var trashBinding: Binding<Int> {
+        Binding(get: { trashDays }, set: { days in
+            trashDays = days
+            vault.purgeExpiredTrash()
+        })
     }
 }
 

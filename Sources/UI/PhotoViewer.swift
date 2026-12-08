@@ -403,6 +403,7 @@ struct VideoPage: View {
     @State private var failed = false
     @State private var loadToken = 0
     @State private var statusObserver: NSKeyValueObservation?
+    @State private var itemStatusObserver: NSKeyValueObservation?
     @State private var timeObserver: Any?
 
     @State private var duration: Double = 0
@@ -818,6 +819,10 @@ struct VideoPage: View {
             if seconds.isFinite && seconds > 0 { duration = seconds }
         }
         observeStatus(made)
+        itemStatusObserver = made.currentItem?.observe(\.status, options: [.new]) { item, _ in
+            guard item.status == .failed else { return }
+            DispatchQueue.main.async { failPlayback() }
+        }
         timeObserver = made.addPeriodicTimeObserver(
             forInterval: CMTime(seconds: 0.25, preferredTimescale: 600),
             queue: .main
@@ -846,6 +851,8 @@ struct VideoPage: View {
     private func teardown() {
         statusObserver?.invalidate()
         statusObserver = nil
+        itemStatusObserver?.invalidate()
+        itemStatusObserver = nil
         if let token = timeObserver, let p = player {
             p.removeTimeObserver(token)
         }
@@ -860,20 +867,34 @@ struct VideoPage: View {
         hintTask = nil
         player?.pause()
         PlaybackAudio.deactivate()
-        Vault.clearTempPlayback()
+        // 只删自己的临时文件。原来整目录清空，会把隔壁已加载的视频一起删掉，
+        // 滑动切到下一个视频时就卡住不播。
+        try? FileManager.default.removeItem(
+            at: Vault.playbackDir.appendingPathComponent("\(item.id).mov"))
+    }
+
+    private func failPlayback() {
+        teardown()
+        player = nil
+        failed = true
     }
 
     /// 播 → 占通道；暂停/播完 → 交还，别人的音乐自动恢复
     private func observeStatus(_ player: AVPlayer) {
         statusObserver = player.observe(\.timeControlStatus, options: [.new]) { observed, _ in
-            let playing = observed.timeControlStatus == .playing
+            let status = observed.timeControlStatus
             DispatchQueue.main.async {
-                isPlaying = playing
-                if playing {
+                switch status {
+                case .playing, .waitingToPlayAtSpecifiedRate:
+                    // 起播/缓冲时保持音频通道，关掉 session 反而可能起不来
+                    isPlaying = true
                     PlaybackAudio.activate()
                     scheduleHide()
-                } else {
+                case .paused:
+                    isPlaying = false
                     PlaybackAudio.deactivate()
+                @unknown default:
+                    break
                 }
             }
         }

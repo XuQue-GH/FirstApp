@@ -233,8 +233,10 @@ struct AlbumListView: View {
                         presentRename(album)
                     }
                     Button(album.pinnedAt == nil ? "置顶" : "取消置顶") {
-                        vault.setPinned(album, album.pinnedAt == nil)
                         actionAlbum = nil
+                        withAnimation(.easeInOut(duration: 0.22)) {
+                            vault.setPinned(album, album.pinnedAt == nil)
+                        }
                     }
                     Button("导出整册到系统相册") {
                         actionAlbum = nil
@@ -282,7 +284,9 @@ struct AlbumListView: View {
             Label("重命名", systemImage: "pencil")
         }
         Button {
-            vault.setPinned(album, album.pinnedAt == nil)
+            withAnimation(.easeInOut(duration: 0.22)) {
+                vault.setPinned(album, album.pinnedAt == nil)
+            }
         } label: {
             Label(album.pinnedAt == nil ? "置顶" : "取消置顶",
                   systemImage: album.pinnedAt == nil ? "pin" : "pin.slash")
@@ -461,6 +465,7 @@ struct AlbumCard: View {
                             .font(.system(size: 20, weight: .bold))
                             .foregroundColor(.white)
                             .lineLimit(1)
+                            .minimumScaleFactor(0.78)
                             .shadow(color: .black.opacity(0.35), radius: 4, y: 1)
 
                         HStack(spacing: 10) {
@@ -497,7 +502,7 @@ struct AlbumCard: View {
                         .padding(10)
                 }
             }
-            .task(id: "\(album.customCover ?? album.coverItemId ?? "auto")-\(counts.photos)-\(counts.videos)") {
+            .task(id: "\(album.customCover ?? album.coverItemId ?? "auto")-\(counts.photos)-\(counts.videos)-\(vault.coverRevision[album.id] ?? 0)") {
                 cover = nil
                 if album.customCover != nil {
                     cover = await ThumbCache.shared.customCover(vault: vault, album: album)

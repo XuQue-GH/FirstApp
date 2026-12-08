@@ -40,6 +40,8 @@ final class Vault: ObservableObject {
 
     @Published private(set) var albums: [Album] = []
     @Published private(set) var items: [VaultItem] = []
+    /// 封面改动计数器：同一张自定义封面被替换时文件名不变，靠它让卡片刷新
+    @Published private(set) var coverRevision: [String: Int] = [:]
 
     static let defaultAlbumId = "photos"
     static let defaultAlbumName = "照片"
@@ -243,6 +245,10 @@ final class Vault: ObservableObject {
         persist()
     }
 
+    private func bumpCoverRevision(_ albumId: String) {
+        coverRevision[albumId, default: 0] += 1
+    }
+
     func setCover(_ item: VaultItem, for album: Album) {
         guard let idx = albums.firstIndex(where: { $0.id == album.id }) else { return }
         albums[idx].coverItemId = item.id
@@ -250,6 +256,7 @@ final class Vault: ObservableObject {
         removeCustomCoverFile(album.id)
         persist()
         ThumbCache.shared.evict("cover-\(album.id)")
+        bumpCoverRevision(album.id)
     }
 
     func clearCover(_ album: Album) {
@@ -259,6 +266,7 @@ final class Vault: ObservableObject {
         removeCustomCoverFile(album.id)
         persist()
         ThumbCache.shared.evict("cover-\(album.id)")
+        bumpCoverRevision(album.id)
     }
 
     // MARK: 自定义封面
@@ -289,6 +297,7 @@ final class Vault: ObservableObject {
         albums[idx].coverItemId = nil
         persist()
         ThumbCache.shared.evict("cover-\(album.id)")
+        bumpCoverRevision(album.id)
         return true
     }
 

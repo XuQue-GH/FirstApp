@@ -48,10 +48,12 @@ enum PhotoExporter {
                     let request = PHAssetCreationRequest.forAsset()
                     if isVideo {
                         let url = FileManager.default.temporaryDirectory
-                            .appendingPathComponent("export-\(UUID().uuidString).mov")
+                            .appendingPathComponent("export-\(UUID().uuidString).mp4")
                         try? data.write(to: url)
                         tempFiles.append(url)
-                        request.addResource(with: .video, fileURL: url, options: nil)
+                        let options = PHAssetResourceCreationOptions()
+                        options.originalFilename = "PrivateAlbum-\(url.lastPathComponent)"
+                        request.addResource(with: .video, fileURL: url, options: options)
                     } else {
                         request.addResource(with: .photo, data: data, options: nil)
                     }

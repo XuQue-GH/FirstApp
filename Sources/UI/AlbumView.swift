@@ -27,7 +27,7 @@ struct AlbumRootView: View {
 enum AlbumSort: String, CaseIterable {
     case recent = "最近添加"
     case name = "名称"
-    case count = "照片数量"
+    case count = "数量"
 }
 
 // MARK: - 相册列表
@@ -110,12 +110,13 @@ struct AlbumListView: View {
                                             .font(.system(size: 15, weight: .bold))
                                             .foregroundColor(.white)
                                             .rotationEffect(.degrees(90))
-                                            .frame(width: 34, height: 34)
+                                            .frame(width: 44, height: 44)
                                             .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)
-                                    .padding(.trailing, 5)
-                                    .padding(.bottom, 6)
+                                    .accessibilityLabel("更多操作")
+                                    .padding(.trailing, 0)
+                                    .padding(.bottom, 1)
                                 }
                             }
                         }
@@ -317,7 +318,7 @@ struct AlbumListView: View {
 
     /// 关闭当前弹层后再开下一个，iOS 16 上连续 present 会被吞
     private func afterDialog(_ work: @escaping () -> Void) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
     }
 
     private func startExport(_ album: Album) {
@@ -385,7 +386,7 @@ struct AlbumListView: View {
                 Text("闯入者")
                     .font(.system(size: 16))
                     .foregroundColor(.primary)
-                Text("\(intruders.items.count) 张")
+                Text("\(intruders.items.count) 条")
                     .font(.system(size: 14))
                     .foregroundColor(.secondary)
                 Spacer()
@@ -496,7 +497,7 @@ struct AlbumCard: View {
                         .padding(10)
                 }
             }
-            .task(id: album.customCover ?? album.coverItemId ?? "auto-\(counts.photos)-\(counts.videos)") {
+            .task(id: "\(album.customCover ?? album.coverItemId ?? "auto")-\(counts.photos)-\(counts.videos)") {
                 cover = nil
                 if album.customCover != nil {
                     cover = await ThumbCache.shared.customCover(vault: vault, album: album)

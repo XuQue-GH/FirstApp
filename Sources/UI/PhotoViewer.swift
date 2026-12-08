@@ -249,6 +249,8 @@ struct VideoPage: View {
     @EnvironmentObject private var app: AppState
     @State private var player: AVPlayer?
     @State private var failed = false
+    /// 看着 timeControlStatus：播放时才占音频通道，暂停/播完立刻交还
+    @State private var statusObserver: NSKeyValueObservation?
 
     var body: some View {
         ZStack {
@@ -273,7 +275,8 @@ struct VideoPage: View {
             }
             let made = AVPlayer(url: url)
             player = made
-            // 静音开关也出声：走播放通道，离开这个页面再交还
+            observeStatus(made)
+            // 静音开关也出声：只有真播起来的那一刻才抢占音频通道
             PlaybackAudio.activate()
             made.play()
         }
@@ -285,6 +288,9 @@ struct VideoPage: View {
                 PlaybackAudio.activate()
                 player?.play()
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)) { _ in
+            PlaybackAudio.deactivate()
         }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { note in
             guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
@@ -305,10 +311,26 @@ struct VideoPage: View {
             }
         }
         .onDisappear {
+            statusObserver?.invalidate()
+            statusObserver = nil
             player?.pause()
             player = nil
             PlaybackAudio.deactivate()
             Vault.clearTempPlayback()
+        }
+    }
+
+    /// 播 → 占通道；暂停/播完 → 交还，别人的音乐自动恢复
+    private func observeStatus(_ player: AVPlayer) {
+        statusObserver = player.observe(\.timeControlStatus, options: [.new]) { observed, _ in
+            switch observed.timeControlStatus {
+            case .playing:
+                PlaybackAudio.activate()
+            case .paused:
+                PlaybackAudio.deactivate()
+            default:
+                break
+            }
         }
     }
 }

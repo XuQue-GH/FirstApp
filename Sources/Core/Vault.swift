@@ -11,6 +11,8 @@ struct Album: Codable, Identifiable, Equatable {
     var coverItemId: String?
     /// 自定义封面的文件名（存在 Covers 目录里，加密）
     var customCover: String?
+    /// 置顶时间，非空就排在网格最前
+    var pinnedAt: Date? = nil
 }
 
 struct VaultItem: Codable, Identifiable, Equatable {
@@ -192,6 +194,22 @@ final class Vault: ObservableObject {
 
     func count(in albumId: String) -> Int {
         items(in: albumId).count
+    }
+
+    /// 分开数照片和视频，给文件夹卡片显示
+    func counts(in albumId: String) -> (photos: Int, videos: Int) {
+        var photos = 0
+        var videos = 0
+        for item in items(in: albumId) {
+            if item.kind == "video" { videos += 1 } else { photos += 1 }
+        }
+        return (photos, videos)
+    }
+
+    func setPinned(_ album: Album, _ pinned: Bool) {
+        guard let idx = albums.firstIndex(where: { $0.id == album.id }) else { return }
+        albums[idx].pinnedAt = pinned ? Date() : nil
+        persist()
     }
 
     func album(_ id: String) -> Album? {

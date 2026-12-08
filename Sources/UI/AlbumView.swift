@@ -44,6 +44,9 @@ struct AlbumListView: View {
     @State private var promptText = ""
     @State private var showBackup = false
     @State private var coverAlbum: Album?
+    @State private var actionAlbum: Album?
+    @State private var exportingAlbum: Album?
+    @State private var exportMessage: String?
 
     private let columns = [
         GridItem(.flexible(), spacing: 12),
@@ -51,14 +54,25 @@ struct AlbumListView: View {
     ]
 
     private var sortedAlbums: [Album] {
+        let pinned = vault.albums
+            .filter { $0.pinnedAt != nil }
+            .sorted { ($0.pinnedAt ?? .distantPast) > ($1.pinnedAt ?? .distantPast) }
+        let rest: [Album]
         switch sort {
         case .recent:
-            return vault.albums.sorted { $0.createdAt > $1.createdAt }
+            rest = vault.albums
+                .filter { $0.pinnedAt == nil }
+                .sorted { $0.createdAt > $1.createdAt }
         case .name:
-            return vault.albums.sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
+            rest = vault.albums
+                .filter { $0.pinnedAt == nil }
+                .sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
         case .count:
-            return vault.albums.sorted { vault.count(in: $0.id) > vault.count(in: $1.id) }
+            rest = vault.albums
+                .filter { $0.pinnedAt == nil }
+                .sorted { vault.count(in: $0.id) > vault.count(in: $1.id) }
         }
+        return pinned + rest
     }
 
     var body: some View {
@@ -75,33 +89,33 @@ struct AlbumListView: View {
                             intruderEntry
                         }
 
-                        LazyVGrid(columns: columns, spacing: 18) {
+                        LazyVGrid(columns: columns, spacing: 16) {
                             ForEach(sortedAlbums) { album in
-                                NavigationLink {
-                                    AlbumDetailView(vault: vault, albumId: album.id)
-                                } label: {
-                                    AlbumCard(vault: vault, album: album)
-                                }
-                                .buttonStyle(PressScaleStyle(scale: 0.98, dim: 0, corner: 14))
-                                .contextMenu {
-                                    Button {
-                                        coverAlbum = album
+                                ZStack(alignment: .bottomTrailing) {
+                                    NavigationLink {
+                                        AlbumDetailView(vault: vault, albumId: album.id)
                                     } label: {
-                                        Label("改封面", systemImage: "rectangle.on.rectangle")
+                                        AlbumCard(vault: vault, album: album)
                                     }
+                                    .buttonStyle(PressScaleStyle(scale: 0.98, dim: 0, corner: 16))
+                                    .contextMenu {
+                                        albumMenu(album)
+                                    }
+
                                     Button {
-                                        promptText = album.name
-                                        prompt = .rename(album)
+                                        Haptics.selection()
+                                        actionAlbum = album
                                     } label: {
-                                        Label("重命名", systemImage: "pencil")
+                                        Image(systemName: "ellipsis")
+                                            .font(.system(size: 15, weight: .bold))
+                                            .foregroundColor(.white)
+                                            .rotationEffect(.degrees(90))
+                                            .frame(width: 34, height: 34)
+                                            .contentShape(Rectangle())
                                     }
-                                    if album.id != Vault.defaultAlbumId {
-                                        Button(role: .destructive) {
-                                            deletingAlbum = album
-                                        } label: {
-                                            Label("删除相册", systemImage: "trash")
-                                        }
-                                    }
+                                    .buttonStyle(.plain)
+                                    .padding(.trailing, 5)
+                                    .padding(.bottom, 6)
                                 }
                             }
                         }
@@ -131,6 +145,32 @@ struct AlbumListView: View {
                         .padding(.horizontal, 16)
                         .padding(.bottom, 20)
                     }
+                }
+            }
+                if let album = exportingAlbum {
+                    ZStack {
+                        Color.black.opacity(0.42).ignoresSafeArea()
+                        VStack(spacing: 10) {
+                            ProgressView().tint(.white)
+                            Text("正在导出「\(album.name)」")
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundColor(.white)
+                            Text("按原始画质写回系统相册，照片多时要等一会儿")
+                                .font(.system(size: 12))
+                                .foregroundColor(.white.opacity(0.62))
+                        }
+                        .padding(.horizontal, 26)
+                        .padding(.vertical, 22)
+                        .background(RoundedRectangle(cornerRadius: 16).fill(Color.black.opacity(0.72)))
+                    }
+                    .zIndex(30)
+                }
+
+                if let message = exportMessage {
+                    NoticeCard(title: "导出结果", message: message, onClose: {
+                        exportMessage = nil
+                    })
+                    .zIndex(40)
                 }
             }
             .navigationTitle("私密相册")
@@ -178,6 +218,42 @@ struct AlbumListView: View {
                 Button("确定") { commitPrompt() }
                 Button("取消", role: .cancel) { prompt = nil }
             }
+            .confirmationDialog(actionAlbum?.name ?? "相册", isPresented: Binding(
+                get: { actionAlbum != nil },
+                set: { if !$0 { actionAlbum = nil } }
+            ), titleVisibility: .visible) {
+                if let album = actionAlbum {
+                    Button("改封面") {
+                        coverAlbum = album
+                        actionAlbum = nil
+                    }
+                    Button("重命名") {
+                        promptText = album.name
+                        prompt = .rename(album)
+                        actionAlbum = nil
+                    }
+                    Button(album.pinnedAt == nil ? "置顶" : "取消置顶") {
+                        vault.setPinned(album, album.pinnedAt == nil)
+                        actionAlbum = nil
+                    }
+                    Button("导出整册到系统相册") {
+                        actionAlbum = nil
+                        startExport(album)
+                    }
+                    if album.id != Vault.defaultAlbumId {
+                        Button("删除相册", role: .destructive) {
+                            deletingAlbum = album
+                            actionAlbum = nil
+                        }
+                    }
+                }
+                Button("取消", role: .cancel) { actionAlbum = nil }
+            } message: {
+                if let album = actionAlbum {
+                    let counts = vault.counts(in: album.id)
+                    Text("\(counts.photos) 张照片 · \(counts.videos) 个视频")
+                }
+            }
             .confirmationDialog("删除这个相册？", isPresented: Binding(
                 get: { deletingAlbum != nil },
                 set: { if !$0 { deletingAlbum = nil } }
@@ -189,6 +265,56 @@ struct AlbumListView: View {
                 Button("取消", role: .cancel) { deletingAlbum = nil }
             } message: {
                 Text("相册里的照片会进回收站，30 天后才真正删除。")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func albumMenu(_ album: Album) -> some View {
+        Button {
+            coverAlbum = album
+        } label: {
+            Label("改封面", systemImage: "rectangle.on.rectangle")
+        }
+        Button {
+            promptText = album.name
+            prompt = .rename(album)
+        } label: {
+            Label("重命名", systemImage: "pencil")
+        }
+        Button {
+            vault.setPinned(album, album.pinnedAt == nil)
+        } label: {
+            Label(album.pinnedAt == nil ? "置顶" : "取消置顶",
+                  systemImage: album.pinnedAt == nil ? "pin" : "pin.slash")
+        }
+        Button {
+            startExport(album)
+        } label: {
+            Label("导出整册", systemImage: "square.and.arrow.up")
+        }
+        if album.id != Vault.defaultAlbumId {
+            Button(role: .destructive) {
+                deletingAlbum = album
+            } label: {
+                Label("删除相册", systemImage: "trash")
+            }
+        }
+    }
+
+    private func startExport(_ album: Album) {
+        guard exportingAlbum == nil else { return }
+        let items = vault.items(in: album.id)
+        guard !items.isEmpty else {
+            exportMessage = "「\(album.name)」是空的，没有可导出的内容"
+            return
+        }
+        exportingAlbum = album
+        Task {
+            let outcome = await PhotoExporter.save(items: items, vault: vault)
+            await MainActor.run {
+                exportingAlbum = nil
+                exportMessage = PhotoExporter.message(outcome)
             }
         }
     }
@@ -284,45 +410,83 @@ struct AlbumCard: View {
     let album: Album
     @State private var cover: UIImage?
 
-    private var count: Int { vault.count(in: album.id) }
+    private var counts: (photos: Int, videos: Int) { vault.counts(in: album.id) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Color.clear
-                .aspectRatio(1, contentMode: .fit)
-                .overlay {
-                    ZStack {
-                        Rectangle().fill(Color(.tertiarySystemBackground))
-                        if let cover {
-                            Image(uiImage: cover)
-                                .resizable()
-                                .scaledToFill()
-                        } else {
-                            Image(systemName: "photo.on.rectangle.angled")
-                                .font(.system(size: 30, weight: .ultraLight))
-                                .foregroundColor(Color(white: 0.32))
-                        }
+        Color.clear
+            .aspectRatio(4.0 / 5.0, contentMode: .fit)
+            .overlay {
+                ZStack(alignment: .bottomLeading) {
+                    Rectangle().fill(Color(.tertiarySystemBackground))
+                    if let cover {
+                        Image(uiImage: cover)
+                            .resizable()
+                            .scaledToFill()
+                    } else {
+                        Image(systemName: counts.photos + counts.videos == 0 ? "folder" : "photo.on.rectangle.angled")
+                            .font(.system(size: 34, weight: .ultraLight))
+                            .foregroundColor(Color(white: 0.38))
                     }
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
 
-            Text(album.name)
-                .font(.system(size: 15, weight: .medium))
-                .foregroundColor(.primary)
-                .lineLimit(1)
-            Text("\(count) 张")
-                .font(.system(size: 12))
-                .foregroundColor(.secondary)
-        }
-        .task(id: album.customCover ?? album.coverItemId ?? "auto-\(count)") {
-            cover = nil
-            if album.customCover != nil {
-                cover = await ThumbCache.shared.customCover(vault: vault, album: album)
-                return
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0.42),
+                            .init(color: .black.opacity(0.34), location: 0.72),
+                            .init(color: .black.opacity(0.82), location: 1)
+                        ],
+                        startPoint: .top, endPoint: .bottom
+                    )
+
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(album.name)
+                            .font(.system(size: 20, weight: .bold))
+                            .foregroundColor(.white)
+                            .lineLimit(1)
+                            .shadow(color: .black.opacity(0.35), radius: 4, y: 1)
+
+                        HStack(spacing: 10) {
+                            HStack(spacing: 3) {
+                                Image(systemName: "photo")
+                                    .font(.system(size: 11, weight: .medium))
+                                Text("\(counts.photos)")
+                                    .font(.system(size: 12.5))
+                            }
+                            if counts.videos > 0 {
+                                HStack(spacing: 3) {
+                                    Image(systemName: "video")
+                                        .font(.system(size: 11, weight: .medium))
+                                    Text("\(counts.videos)")
+                                        .font(.system(size: 12.5))
+                                }
+                            }
+                        }
+                        .foregroundColor(.white.opacity(0.84))
+                    }
+                    .padding(.leading, 13)
+                    .padding(.trailing, 42)
+                    .padding(.bottom, 12)
+                }
             }
-            guard let item = vault.coverItem(for: album) else { return }
-            cover = await ThumbCache.shared.thumb(vault: vault, item: item)
-        }
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(alignment: .topTrailing) {
+                if album.pinnedAt != nil {
+                    Image(systemName: "pin.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.9))
+                        .frame(width: 24, height: 24)
+                        .background(Circle().fill(Color.black.opacity(0.4)))
+                        .padding(10)
+                }
+            }
+            .task(id: album.customCover ?? album.coverItemId ?? "auto-\(counts.photos)-\(counts.videos)") {
+                cover = nil
+                if album.customCover != nil {
+                    cover = await ThumbCache.shared.customCover(vault: vault, album: album)
+                    return
+                }
+                guard let item = vault.coverItem(for: album) else { return }
+                cover = await ThumbCache.shared.thumb(vault: vault, item: item)
+            }
     }
 }
 

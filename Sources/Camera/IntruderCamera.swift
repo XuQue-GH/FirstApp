@@ -4,7 +4,7 @@ import UIKit
 import CoreImage
 
 /// 输错密码时用前置摄像头抓一帧。不触发快门声，取到一帧就停。
-final class IntruderCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
+final class IntruderCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDataOutputSampleBufferDelegate {
     static let shared = IntruderCamera()
 
     private let session = AVCaptureSession()

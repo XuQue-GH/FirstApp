@@ -264,22 +264,127 @@ final class PlayerHostView: UIView {
     var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
 }
 
+/// 系统投屏按钮，放进「更多」弹层里
+struct RoutePickerView: UIViewRepresentable {
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let view = AVRoutePickerView()
+        view.tintColor = .white
+        view.activeTintColor = .white
+        view.prioritizesVideoDevices = true
+        return view
+    }
+
+    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
+}
+
+/// 播放设置：倍速 + 投屏
+struct VideoOptionsSheet: View {
+    @Binding var rate: Float
+    @Environment(\.dismiss) private var dismiss
+
+    private let rates: [Float] = [0.5, 1.0, 1.5, 2.0]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Capsule()
+                .fill(Color.white.opacity(0.28))
+                .frame(width: 36, height: 5)
+                .frame(maxWidth: .infinity)
+                .padding(.top, 10)
+                .padding(.bottom, 16)
+
+            Text("播放设置")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundColor(.white)
+                .padding(.horizontal, 22)
+
+            Text("倍速")
+                .font(.system(size: 13))
+                .foregroundColor(.white.opacity(0.5))
+                .padding(.horizontal, 22)
+                .padding(.top, 18)
+
+            HStack(spacing: 10) {
+                ForEach(rates, id: \.self) { value in
+                    Button {
+                        rate = value
+                        Haptics.selection()
+                    } label: {
+                        Text(String(format: "%.1f×", value))
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundColor(rate == value ? .black : .white.opacity(0.85))
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 40)
+                            .background(
+                                RoundedRectangle(cornerRadius: 10)
+                                    .fill(rate == value ? Color.white : Color.white.opacity(0.12))
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 22)
+            .padding(.top, 10)
+
+            Text("投屏")
+                .font(.system(size: 13))
+                .foregroundColor(.white.opacity(0.5))
+                .padding(.horizontal, 22)
+                .padding(.top, 20)
+
+            HStack {
+                Text("隔空播放")
+                    .font(.system(size: 15))
+                    .foregroundColor(.white.opacity(0.85))
+                Spacer()
+                RoutePickerView()
+                    .frame(width: 46, height: 46)
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 52)
+            .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.08)))
+            .padding(.horizontal, 22)
+            .padding(.top, 8)
+
+            Spacer(minLength: 12)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(white: 0.12).ignoresSafeArea())
+        .preferredColorScheme(.dark)
+    }
+}
+
 struct VideoPage: View {
     let vault: Vault
     let item: VaultItem
 
     @EnvironmentObject private var app: AppState
+    @Environment(\.dismiss) private var dismiss
+
     @State private var player: AVPlayer?
     @State private var failed = false
+    @State private var loadToken = 0
     @State private var statusObserver: NSKeyValueObservation?
     @State private var timeObserver: Any?
+
     @State private var duration: Double = 0
     @State private var currentTime: Double = 0
     @State private var isPlaying = false
+
     @State private var dragging = false
     @State private var dragValue: Double = 0
+    @State private var scrubStart: Double = 0
+    @State private var scrubRate: Double = 1
+
     @State private var showControls = true
     @State private var hideTask: Task<Void, Never>?
+    @State private var tapWork: DispatchWorkItem?
+
+    @State private var locked = false
+    @State private var boosting = false
+    @State private var rateSetting: Float = 1
+    @State private var showOptions = false
+    @State private var dragOffset: CGFloat = 0
 
     var body: some View {
         ZStack {
@@ -288,26 +393,55 @@ struct VideoPage: View {
             if let p = player {
                 PlayerSurface(player: p)
                     .ignoresSafeArea()
-                    .contentShape(Rectangle())
-                    .onTapGesture { toggleControls() }
             } else if failed {
-                Text("视频读取失败")
-                    .font(.system(size: 14))
-                    .foregroundColor(.white.opacity(0.7))
+                failureView
             } else {
-                ProgressView().tint(.white)
+                loadingView
             }
 
-            if showControls, player != nil {
+            if player != nil, !locked {
+                gestureLayer
+            }
+
+            if locked {
+                lockBadge
+            } else if showControls, player != nil {
                 controls
-                    .transition(.opacity)
+            }
+
+            if boosting {
+                Text("2×")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .background(Capsule().fill(Color.black.opacity(0.6)))
+            }
+
+            if let label = scrubLabel {
+                Text(label)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(Capsule().fill(Color.black.opacity(0.62)))
+                    .offset(y: -70)
             }
         }
-        .task(id: item.id) { await load() }
+        .offset(y: dragOffset)
+        .task(id: loadToken) { await load() }
         .onChange(of: isPlaying) { playing in
             if !playing {
                 cancelHide()
                 withAnimation(.easeOut(duration: 0.2)) { showControls = true }
+            }
+        }
+        .onChange(of: showOptions) { shown in
+            if !shown { scheduleHide() }
+        }
+        .onChange(of: rateSetting) { value in
+            if isPlaying, let p = player {
+                p.rate = value
             }
         }
         .onChange(of: app.obscured) { hidden in
@@ -317,6 +451,7 @@ struct VideoPage: View {
             } else {
                 PlaybackAudio.activate()
                 player?.play()
+                if isPlaying, let p = player { p.rate = rateSetting }
                 scheduleHide()
             }
         }
@@ -332,6 +467,7 @@ struct VideoPage: View {
             } else if type == .ended {
                 PlaybackAudio.activate()
                 player?.play()
+                if let p = player { p.rate = rateSetting }
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { note in
@@ -342,20 +478,100 @@ struct VideoPage: View {
                 player?.pause()
             }
         }
-        .onDisappear {
-            statusObserver?.invalidate()
-            statusObserver = nil
-            if let token = timeObserver, let p = player {
-                p.removeTimeObserver(token)
-            }
-            timeObserver = nil
-            hideTask?.cancel()
-            hideTask = nil
-            player?.pause()
-            player = nil
-            PlaybackAudio.deactivate()
-            Vault.clearTempPlayback()
+        .sheet(isPresented: $showOptions) {
+            VideoOptionsSheet(rate: $rateSetting)
+                .presentationDetents([.height(330)])
         }
+        .onDisappear { teardown() }
+    }
+
+    // MARK: 状态视图
+
+    private var loadingView: some View {
+        VStack(spacing: 12) {
+            ProgressView()
+                .tint(.white)
+                .scaleEffect(1.15)
+            Text("正在解密…")
+                .font(.system(size: 14))
+                .foregroundColor(.white.opacity(0.8))
+        }
+    }
+
+    private var failureView: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "exclamationmark.triangle")
+                .font(.system(size: 30, weight: .light))
+                .foregroundColor(.white.opacity(0.7))
+            Text("视频读取失败")
+                .font(.system(size: 15))
+                .foregroundColor(.white.opacity(0.8))
+            Button {
+                retry()
+            } label: {
+                Text("重试")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundColor(.black)
+                    .padding(.horizontal, 26)
+                    .padding(.vertical, 9)
+                    .background(Capsule().fill(Color.white))
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 4)
+        }
+    }
+
+    // MARK: 手势层
+
+    private var gestureLayer: some View {
+        GeometryReader { geo in
+            HStack(spacing: 0) {
+                Color.clear
+                    .frame(width: geo.size.width * 0.28)
+                    .contentShape(Rectangle())
+                    .gesture(boostGesture)
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture(count: 2) { handleDoubleTap() }
+                    .onTapGesture { handleSingleTap() }
+                    .gesture(closeGesture)
+                Color.clear
+                    .frame(width: geo.size.width * 0.28)
+                    .contentShape(Rectangle())
+                    .gesture(boostGesture)
+            }
+        }
+    }
+
+    private var boostGesture: some Gesture {
+        LongPressGesture(minimumDuration: 0.35, maximumDistance: 40)
+            .sequenced(before: DragGesture(minimumDistance: 0))
+            .onChanged { value in
+                if case .second(true, _) = value {
+                    startBoost()
+                }
+            }
+            .onEnded { _ in
+                endBoost()
+            }
+    }
+
+    private var closeGesture: some Gesture {
+        DragGesture(minimumDistance: 14)
+            .onChanged { value in
+                guard value.translation.height > 0,
+                      abs(value.translation.height) > abs(value.translation.width) else { return }
+                cancelHide()
+                dragOffset = value.translation.height
+            }
+            .onEnded { value in
+                if value.translation.height > 130 {
+                    dismiss()
+                } else {
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { dragOffset = 0 }
+                }
+                scheduleHide()
+            }
     }
 
     // MARK: 控件
@@ -374,26 +590,39 @@ struct VideoPage: View {
                         .font(.system(size: 12, weight: .medium, design: .monospaced))
                         .foregroundColor(.white.opacity(0.6))
                 }
-                HStack(spacing: 52) {
-                    Button { skip(-15) } label: {
-                        Image(systemName: "gobackward.15")
-                            .font(.system(size: 24))
-                            .foregroundColor(.white)
-                    }
+                HStack(spacing: 26) {
                     Button { togglePlay() } label: {
                         Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 32, weight: .medium))
+                            .font(.system(size: 26, weight: .medium))
                             .foregroundColor(.white)
-                            .frame(width: 56, height: 56)
+                            .frame(width: 52, height: 52)
+                    }
+                    Button { skip(-15) } label: {
+                        Image(systemName: "gobackward.15")
+                            .font(.system(size: 21))
+                            .foregroundColor(.white)
+                            .frame(width: 46, height: 46)
                     }
                     Button { skip(15) } label: {
                         Image(systemName: "goforward.15")
-                            .font(.system(size: 24))
+                            .font(.system(size: 21))
                             .foregroundColor(.white)
+                            .frame(width: 46, height: 46)
+                    }
+                    Button { showOptions = true; cancelHide() } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundColor(.white)
+                            .frame(width: 46, height: 46)
+                    }
+                    Button { lockControls() } label: {
+                        Image(systemName: "lock.open")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundColor(.white)
+                            .frame(width: 46, height: 46)
                     }
                 }
                 .buttonStyle(.plain)
-                .padding(.top, 2)
             }
             .padding(.horizontal, 24)
             .padding(.top, 36)
@@ -429,13 +658,28 @@ struct VideoPage: View {
             .highPriorityGesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
-                        dragging = true
-                        cancelHide()
-                        dragValue = total * Double(min(1, max(0, value.location.x / max(1, width))))
+                        if !dragging {
+                            dragging = true
+                            scrubStart = currentTime
+                            cancelHide()
+                        }
+                        // 上滑变精细、下滑变高速
+                        let dy = value.translation.height
+                        if dy < -50 {
+                            scrubRate = 0.25
+                        } else if dy > 50 {
+                            scrubRate = 4
+                        } else {
+                            scrubRate = 1
+                        }
+                        let perPoint = total / max(1, width)
+                        let target = scrubStart + Double(value.translation.width) * perPoint * scrubRate
+                        dragValue = min(max(0, target), total)
                     }
                     .onEnded { _ in
                         seek(to: dragValue)
                         dragging = false
+                        scrubRate = 1
                         scheduleHide()
                     }
             )
@@ -443,9 +687,40 @@ struct VideoPage: View {
         .frame(height: 22)
     }
 
+    private var lockBadge: some View {
+        VStack {
+            Spacer()
+            HStack {
+                Spacer()
+                Button {
+                    locked = false
+                    withAnimation(.easeOut(duration: 0.2)) { showControls = true }
+                    scheduleHide()
+                } label: {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.85))
+                        .frame(width: 42, height: 42)
+                        .background(Circle().fill(Color.black.opacity(0.4)))
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, 18)
+                .padding(.bottom, 26)
+            }
+        }
+    }
+
+    private var scrubLabel: String? {
+        guard dragging else { return nil }
+        if scrubRate <= 0.3 { return "精细 ¼×" }
+        if scrubRate >= 3 { return "高速 4×" }
+        return nil
+    }
+
     // MARK: 行为
 
     private func load() async {
+        failed = false
         let url = await Task.detached(priority: .userInitiated) { () -> URL? in
             vault.makeTempPlaintext(for: item, ext: "mov")
         }.value
@@ -472,7 +747,33 @@ struct VideoPage: View {
         }
         PlaybackAudio.activate()
         made.play()
+        if rateSetting != 1 { made.rate = rateSetting }
         scheduleHide()
+    }
+
+    private func retry() {
+        teardown()
+        failed = false
+        player = nil
+        duration = 0
+        currentTime = 0
+        loadToken += 1
+    }
+
+    private func teardown() {
+        statusObserver?.invalidate()
+        statusObserver = nil
+        if let token = timeObserver, let p = player {
+            p.removeTimeObserver(token)
+        }
+        timeObserver = nil
+        hideTask?.cancel()
+        hideTask = nil
+        tapWork?.cancel()
+        tapWork = nil
+        player?.pause()
+        PlaybackAudio.deactivate()
+        Vault.clearTempPlayback()
     }
 
     /// 播 → 占通道；暂停/播完 → 交还，别人的音乐自动恢复
@@ -491,9 +792,45 @@ struct VideoPage: View {
         }
     }
 
-    private func toggleControls() {
-        withAnimation(.easeOut(duration: 0.2)) { showControls.toggle() }
-        if showControls { scheduleHide() } else { cancelHide() }
+    private func startBoost() {
+        guard !boosting, isPlaying, let p = player else { return }
+        boosting = true
+        cancelHide()
+        withAnimation(.easeOut(duration: 0.15)) { showControls = false }
+        p.rate = 2
+    }
+
+    private func endBoost() {
+        guard boosting else { return }
+        boosting = false
+        if isPlaying, let p = player {
+            p.rate = rateSetting
+        }
+        scheduleHide()
+    }
+
+    private func handleSingleTap() {
+        tapWork?.cancel()
+        let work = DispatchWorkItem {
+            withAnimation(.easeOut(duration: 0.2)) { showControls.toggle() }
+            if showControls { scheduleHide() } else { cancelHide() }
+        }
+        tapWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.28, execute: work)
+    }
+
+    private func handleDoubleTap() {
+        tapWork?.cancel()
+        tapWork = nil
+        togglePlay()
+    }
+
+    private func lockControls() {
+        cancelHide()
+        withAnimation(.easeOut(duration: 0.2)) {
+            locked = true
+            showControls = false
+        }
     }
 
     private func togglePlay() {
@@ -503,6 +840,7 @@ struct VideoPage: View {
         } else {
             PlaybackAudio.activate()
             p.play()
+            p.rate = rateSetting
         }
         withAnimation(.easeOut(duration: 0.2)) { showControls = true }
         scheduleHide()
@@ -530,6 +868,7 @@ struct VideoPage: View {
             try? await Task.sleep(nanoseconds: 2_500_000_000)
             if Task.isCancelled { return }
             await MainActor.run {
+                guard !locked else { return }
                 withAnimation(.easeOut(duration: 0.2)) { showControls = false }
             }
         }

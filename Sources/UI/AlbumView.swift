@@ -68,9 +68,16 @@ struct AlbumListView: View {
                 .filter { $0.pinnedAt == nil }
                 .sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
         case .count:
+            let countMap = Dictionary(uniqueKeysWithValues:
+                vault.albums.map { ($0.id, vault.count(in: $0.id)) })
             rest = vault.albums
                 .filter { $0.pinnedAt == nil }
-                .sorted { vault.count(in: $0.id) > vault.count(in: $1.id) }
+                .sorted {
+                    let a = countMap[$0.id] ?? 0
+                    let b = countMap[$1.id] ?? 0
+                    if a == b { return $0.createdAt > $1.createdAt }
+                    return a > b
+                }
         }
         return pinned + rest
     }
@@ -433,10 +440,9 @@ struct AlbumCard: View {
     let album: Album
     @State private var cover: UIImage?
 
-    private var counts: (photos: Int, videos: Int) { vault.counts(in: album.id) }
-
     var body: some View {
-        Color.clear
+        let counts = vault.counts(in: album.id)
+        return Color.clear
             .aspectRatio(4.0 / 5.0, contentMode: .fit)
             .overlay {
                 ZStack(alignment: .bottomLeading) {

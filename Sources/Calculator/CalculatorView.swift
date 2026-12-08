@@ -147,7 +147,7 @@ struct CalculatorView: View {
                 CalcKey(title: "÷", fill: palette.operatorFill, label: .white,
                         width: keySize, height: keySize,
                         action: { engine.setOp(.div) },
-                        longPressMin: 3.0,
+                        longPressMin: 2.0,
                         onLongPress: openCapture)
             }
             HStack(spacing: spacing) {
@@ -190,7 +190,7 @@ struct CalculatorView: View {
                 CalcKey(title: "=", fill: palette.operatorFill, label: .white,
                         width: keySize, height: keySize,
                         action: tapEquals,
-                        longPressMin: engine.setupReady ? 3.0 : 0.5,
+                        longPressMin: 2.0,
                         onLongPress: longEquals)
             }
         }
@@ -246,6 +246,7 @@ struct CalcKey: View {
     @State private var longFired = false
     @State private var startPoint: CGPoint?
     @State private var cancelled = false
+    @State private var ringVisible = false
 
     private var shape: RoundedRectangle {
         RoundedRectangle(cornerRadius: height / 2, style: .continuous)
@@ -288,7 +289,7 @@ struct CalcKey: View {
     // 长按「=」「÷」时，键帽外侧 4pt 的那条细环
     @ViewBuilder
     private var ring: some View {
-        if longPressMin != nil && isDown {
+        if longPressMin != nil && ringVisible {
             Circle()
                 .trim(from: 0, to: max(0.001, min(1, progress)))
                 .stroke(palette.text.opacity(0.9),
@@ -315,6 +316,7 @@ struct CalcKey: View {
                     holdTask?.cancel()
                     holdTask = nil
                     progress = 0
+                    ringVisible = false
                     isDown = false
                 }
             }
@@ -326,6 +328,7 @@ struct CalcKey: View {
                 holdTask?.cancel()
                 holdTask = nil
                 progress = 0
+                ringVisible = false
                 let fired = longFired
                 longFired = false
                 if !wasCancelled && !fired {
@@ -337,9 +340,14 @@ struct CalcKey: View {
     private func beginHold() {
         longFired = false
         progress = 0
+        ringVisible = false
         guard let min = longPressMin, let fire = onLongPress else { return }
         holdTask?.cancel()
         holdTask = Task { @MainActor in
+            // 前 0.5 秒不出环，外人看不出这里藏着长按
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            if Task.isCancelled { return }
+            ringVisible = true
             let steps = 60
             let step = UInt64(max(min, 0.05) / Double(steps) * 1_000_000_000)
             for i in 1...steps {
@@ -348,6 +356,7 @@ struct CalcKey: View {
                 progress = CGFloat(i) / CGFloat(steps)
             }
             if Task.isCancelled { return }
+            ringVisible = false
             longFired = true
             fire()
         }

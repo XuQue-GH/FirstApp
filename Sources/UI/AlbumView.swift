@@ -1030,12 +1030,19 @@ struct TrashView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var confirmEmpty = false
+    @State private var confirmDeleteSelected = false
+    @State private var selecting = false
+    @State private var selected = Set<String>()
 
     private let columns = [
         GridItem(.flexible(), spacing: 3),
         GridItem(.flexible(), spacing: 3),
         GridItem(.flexible(), spacing: 3)
     ]
+
+    private var selectedItems: [VaultItem] {
+        vault.trashedItems.filter { selected.contains($0.id) }
+    }
 
     var body: some View {
         NavigationStack {
@@ -1056,43 +1063,179 @@ struct TrashView: View {
                         LazyVGrid(columns: columns, spacing: 3) {
                             ForEach(vault.trashedItems) { item in
                                 ThumbCell(vault: vault, item: item)
-                                    .contextMenu {
-                                        Button {
-                                            vault.restore([item])
-                                        } label: {
-                                            Label("恢复", systemImage: "arrow.uturn.backward")
+                                    .overlay {
+                                        if selected.contains(item.id) {
+                                            Theme.blue.opacity(0.16)
                                         }
-                                        Button(role: .destructive) {
-                                            vault.deleteForever([item])
-                                        } label: {
-                                            Label("彻底删除", systemImage: "trash.slash")
+                                    }
+                                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                    .overlay(alignment: .topTrailing) {
+                                        if selecting {
+                                            Image(systemName: selected.contains(item.id) ? "checkmark.circle.fill" : "circle")
+                                                .font(.system(size: 20))
+                                                .foregroundColor(selected.contains(item.id) ? Theme.blue : .white)
+                                                .padding(6)
+                                                .scaleEffect(selected.contains(item.id) ? 1 : 0.9)
+                                                .animation(.spring(response: 0.28, dampingFraction: 0.45),
+                                                           value: selected.contains(item.id))
+                                        }
+                                    }
+                                    .contentShape(Rectangle())
+                                    .onTapGesture {
+                                        if selecting { toggle(item) }
+                                    }
+                                    .contextMenu {
+                                        if !selecting {
+                                            Button {
+                                                Haptics.success()
+                                                vault.restore([item])
+                                            } label: {
+                                                Label("恢复", systemImage: "arrow.uturn.backward")
+                                            }
+                                            Button(role: .destructive) {
+                                                vault.deleteForever([item])
+                                            } label: {
+                                                Label("彻底删除", systemImage: "trash.slash")
+                                            }
                                         }
                                     }
                             }
                         }
                         .padding(.horizontal, 3)
-                        .padding(.bottom, 20)
+                        .padding(.bottom, selecting ? 90 : 20)
                     }
                 }
+
+                if selecting {
+                    VStack {
+                        Spacer()
+                        selectionBar
+                    }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
             }
+            .animation(.spring(response: 0.34, dampingFraction: 0.88), value: selecting)
             .navigationTitle("回收站")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    Button("关闭") { dismiss() }
+                    if selecting {
+                        Button {
+                        toggleSelectAll()
+                    } label: {
+                        Text(isAllSelected ? "取消全选" : "全选")
+                            .font(.system(size: 16))
+                    }
+                    } else {
+                        Button("关闭") { dismiss() }
+                    }
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("清空") { confirmEmpty = true }
-                        .disabled(vault.trashedItems.isEmpty)
+                    if selecting {
+                        Button("取消") { exitSelection() }
+                    } else {
+                        HStack(spacing: 16) {
+                            Button("选择") {
+                                withAnimation(.spring(response: 0.34, dampingFraction: 0.88)) {
+                                    selecting = true
+                                }
+                            }
+                            .disabled(vault.trashedItems.isEmpty)
+                            Button("清空") { confirmEmpty = true }
+                                .disabled(vault.trashedItems.isEmpty)
+                        }
+                    }
                 }
             }
             .confirmationDialog("彻底清空回收站？", isPresented: $confirmEmpty, titleVisibility: .visible) {
-                Button("清空", role: .destructive) { vault.emptyTrash() }
+                Button("清空", role: .destructive) {
+                    vault.emptyTrash()
+                    selected.removeAll()
+                    selecting = false
+                }
                 Button("取消", role: .cancel) { }
             } message: {
                 Text("清空后无法恢复。")
             }
+            .confirmationDialog("彻底删除选中的 \(selected.count) 个？", isPresented: $confirmDeleteSelected, titleVisibility: .visible) {
+                Button("彻底删除", role: .destructive) { deleteSelected() }
+                Button("取消", role: .cancel) { }
+            } message: {
+                Text("删除后无法恢复。")
+            }
         }
+    }
+
+    private var selectionBar: some View {
+        HStack(spacing: 14) {
+            Text("已选 \(selected.count) 个")
+                .font(.system(size: 14))
+                .foregroundColor(.primary)
+                .lineLimit(1)
+            Spacer()
+            Button {
+                restoreSelected()
+            } label: {
+                Label("恢复", systemImage: "arrow.uturn.backward")
+                    .font(.system(size: 14))
+            }
+            .disabled(selected.isEmpty)
+            Button {
+                confirmDeleteSelected = true
+            } label: {
+                Label("彻底删除", systemImage: "trash")
+                    .font(.system(size: 14))
+                    .foregroundColor(.red)
+            }
+            .disabled(selected.isEmpty)
+        }
+        .padding(.horizontal, 18)
+        .frame(height: 54)
+        .background(.ultraThinMaterial)
+    }
+
+    private var isAllSelected: Bool {
+        !vault.trashedItems.isEmpty && selected.count == vault.trashedItems.count
+    }
+
+    private func toggle(_ item: VaultItem) {
+        Haptics.selection()
+        if selected.contains(item.id) {
+            selected.remove(item.id)
+        } else {
+            selected.insert(item.id)
+        }
+    }
+
+    private func toggleSelectAll() {
+        Haptics.selection()
+        if isAllSelected {
+            selected.removeAll()
+        } else {
+            selected = Set(vault.trashedItems.map { $0.id })
+        }
+    }
+
+    private func restoreSelected() {
+        let list = selectedItems
+        guard !list.isEmpty else { return }
+        Haptics.success()
+        vault.restore(list)
+        exitSelection()
+    }
+
+    private func deleteSelected() {
+        let list = selectedItems
+        guard !list.isEmpty else { return }
+        vault.deleteForever(list)
+        exitSelection()
+    }
+
+    private func exitSelection() {
+        withAnimation(.spring(response: 0.34, dampingFraction: 0.88)) {
+            selecting = false
+        }
+        selected.removeAll()
     }
 }
 

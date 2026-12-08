@@ -23,6 +23,8 @@ final class AppState: ObservableObject {
     @Published var showingCapture = false
     @Published var vault: Vault?
     @Published var vaultMode: VaultMode = .real
+    /// 关闭密码：启动直接进相册，密钥从本机钥匙串取
+    @Published var noPassword = false
     @Published var autoLockSeconds: Double = 10
     @Published var captureIntruder: Bool = true
     @Published var isScreenCaptured: Bool = false
@@ -50,6 +52,17 @@ final class AppState: ObservableObject {
         }
         Vault.ensureDirs()
         Vault.clearTempPlayback()
+
+        // 免密模式：钥匙串里有主密钥、而且和当前头部对得上，就直接开库进相册，
+        // 不再显示计算器，也不需要输密码。
+        if let header = VaultHeaderStore.shared.load(),
+           let record = NoPassStore.load(matching: header.real),
+           record.key.count == 32,
+           let marker = VaultCrypto.decrypt(record.verifier, key: SymmetricKey(data: record.key)),
+           marker == NoPassStore.marker {
+            noPassword = true
+            openVault(key: SymmetricKey(data: record.key), mode: .real, silent: true)
+        }
     }
 
     // MARK: 是否有保险箱
@@ -61,6 +74,8 @@ final class AppState: ObservableObject {
     // MARK: 上锁 / 解锁
 
     func lock() {
+        // 免密模式没有可回退的密码入口，锁了就只能卡在计算器，所以不锁
+        guard !noPassword else { return }
         Vault.clearTempPlayback()
         vault?.close()
         vault = nil
@@ -106,7 +121,7 @@ final class AppState: ObservableObject {
         openVault(key: key, mode: .real)
     }
 
-    private func openVault(key: SymmetricKey, mode: VaultMode) {
+    private func openVault(key: SymmetricKey, mode: VaultMode, silent: Bool = false) {
         let v = Vault(mode: mode, key: key)
         v.open()
         vault = v
@@ -116,9 +131,13 @@ final class AppState: ObservableObject {
         if mode == .real {
             QuickCaptureStore.shared.importAll(into: v)
         }
-        Haptics.success()
-        withAnimation(.easeInOut(duration: 0.18)) {
+        if silent {
             stage = .unlocked
+        } else {
+            Haptics.success()
+            withAnimation(.easeInOut(duration: 0.18)) {
+                stage = .unlocked
+            }
         }
     }
 
@@ -182,6 +201,8 @@ final class AppState: ObservableObject {
             decoyKeySealed: nil
         )
         VaultHeaderStore.shared.save(header)
+        NoPassStore.clear()
+        noPassword = false
         Vault.ensureDirs()
         isUnlocking = false
         showingSetup = false
@@ -238,6 +259,8 @@ final class AppState: ObservableObject {
     /// 录屏 / 投屏一开始就把相册收起来
     func screenCaptureChanged(_ capturing: Bool) {
         isScreenCaptured = capturing
+        // 免密模式本来就不防截屏，这里再盖一层会把自己卡在黑屏
+        guard !noPassword else { return }
         if capturing, stage == .unlocked {
             obscured = true
             lock()
@@ -245,6 +268,36 @@ final class AppState: ObservableObject {
     }
 
     // MARK: 密码管理
+
+    /// 关闭密码：把主密钥交给本机钥匙串保管，下次启动直接进相册
+    @discardableResult
+    func disablePassword() -> Bool {
+        guard vaultMode == .real, let v = vault,
+              let header = VaultHeaderStore.shared.load() else { return false }
+        guard NoPassStore.save(key: v.key, header: header) else { return false }
+        noPassword = true
+        resetFailures()
+        return true
+    }
+
+    /// 重新设置密码：用内存里的主密钥重新包一条密码槽，再清掉免密钥匙
+    @discardableResult
+    func enablePassword(_ code: String) -> Bool {
+        guard vaultMode == .real, let v = vault,
+              let header = VaultHeaderStore.shared.load() else { return false }
+        // 假密码和真密码不能撞，否则真密码会被优先命中，第二空间永远进不去
+        if let decoy = header.decoy, VaultCrypto.unwrap(decoy, password: code) != nil {
+            return false
+        }
+        var updated = header
+        updated.real = VaultCrypto.wrap(v.key, password: code)
+        VaultHeaderStore.shared.save(updated)
+        NoPassStore.clear()
+        noPassword = false
+        resetFailures()
+        leftAt = nil
+        return true
+    }
 
     /// 校验当前空间的密码是否正确（不改）
     func verifyCurrentPassword(_ code: String) -> Bool {
@@ -268,6 +321,8 @@ final class AppState: ObservableObject {
             updated.decoy = VaultCrypto.wrap(v.key, password: new)
         }
         VaultHeaderStore.shared.save(updated)
+        NoPassStore.clear()
+        noPassword = false
         return true
     }
 
@@ -325,6 +380,8 @@ final class AppState: ObservableObject {
         var updated = header
         updated.real = VaultCrypto.wrap(key, password: new)
         VaultHeaderStore.shared.save(updated)
+        NoPassStore.clear()
+        noPassword = false
     }
 
     // MARK: 自动上锁设置

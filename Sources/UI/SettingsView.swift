@@ -10,6 +10,9 @@ struct SettingsView: View {
 
     @State private var showChangePin = false
     @State private var showDecoyPin = false
+    @State private var showDisablePassword = false
+    @State private var showSetPassword = false
+    @State private var disableFailed = false
     @State private var recoveryCode: String?
     @State private var showRecoverySheet = false
     @State private var showRemoveDecoy = false
@@ -49,6 +52,9 @@ struct SettingsView: View {
             .sheet(isPresented: $showDecoyPin) {
                 SetDecoyPinView()
             }
+            .sheet(isPresented: $showSetPassword) {
+                SetPasswordView()
+            }
             .sheet(isPresented: $showIntruders) {
                 IntruderGridView()
             }
@@ -68,6 +74,21 @@ struct SettingsView: View {
             } message: {
                 Text("假密码会失效，第二空间里的照片不会被删除，但需要重新设置假密码才能再进去。")
             }
+            .confirmationDialog("关闭密码？", isPresented: $showDisablePassword, titleVisibility: .visible) {
+                Button("关闭密码", role: .destructive) {
+                    if !app.disablePassword() { disableFailed = true }
+                }
+                Button("取消", role: .cancel) { }
+            } message: {
+                Text(app.hasDecoy
+                     ? "关闭后打开 App 直接进入主空间，不再验证密码；假密码和第二空间会暂时进不去，里面的照片不会被删除。"
+                     : "关闭后打开 App 直接进入私密相册，不再验证密码。照片仍加密，主密钥保存在本机安全存储里。")
+            }
+            .alert("无法关闭密码", isPresented: $disableFailed) {
+                Button("好", role: .cancel) { }
+            } message: {
+                Text("系统钥匙串写入失败，密码保持开启。请稍后再试。")
+            }
         }
     }
 
@@ -75,13 +96,18 @@ struct SettingsView: View {
 
     private var passwordSection: some View {
         Section {
-            Button("修改 6 位密码") { showChangePin = true }
-            if app.vaultMode == .real {
-                if app.hasDecoy {
-                    Button("修改假密码") { showDecoyPin = true }
-                    Button("关闭第二空间", role: .destructive) { showRemoveDecoy = true }
-                } else {
-                    Button("设置假密码") { showDecoyPin = true }
+            if app.noPassword {
+                Button("设置密码") { showSetPassword = true }
+            } else {
+                Button("修改 6 位密码") { showChangePin = true }
+                if app.vaultMode == .real {
+                    if app.hasDecoy {
+                        Button("修改假密码") { showDecoyPin = true }
+                        Button("关闭第二空间", role: .destructive) { showRemoveDecoy = true }
+                    } else {
+                        Button("设置假密码") { showDecoyPin = true }
+                    }
+                    Button("关闭密码", role: .destructive) { showDisablePassword = true }
                 }
             }
             Button("重新生成恢复码") {
@@ -91,19 +117,27 @@ struct SettingsView: View {
         } header: {
             Text("密码")
         } footer: {
-            Text("假密码进去是另一套空相册，看不到这里的照片。")
+            Text(app.noPassword
+                 ? "已关闭密码：打开 App 直接进入私密相册。照片仍以 AES-256-GCM 加密，主密钥保存在本机安全存储里。"
+                 : "假密码进去是另一套空相册，看不到这里的照片。")
                 .font(.system(size: 12))
         }
     }
 
     private var privacySection: some View {
         Section {
-            Picker("自动上锁", selection: autoLockBinding) {
-                Text("10 秒").tag(10.0)
-                Text("20 秒").tag(20.0)
-                Text("30 秒").tag(30.0)
+            if app.noPassword {
+                Text("已关闭密码，自动上锁和输错录像暂不生效。")
+                    .font(.system(size: 13))
+                    .foregroundColor(.secondary)
+            } else {
+                Picker("自动上锁", selection: autoLockBinding) {
+                    Text("10 秒").tag(10.0)
+                    Text("20 秒").tag(20.0)
+                    Text("30 秒").tag(30.0)
+                }
+                Toggle("输错密码时录像", isOn: captureBinding)
             }
-            Toggle("输错密码时录像", isOn: captureBinding)
             Button {
                 showIntruders = true
             } label: {
@@ -119,7 +153,9 @@ struct SettingsView: View {
         } header: {
             Text("防偷看与闯入者")
         } footer: {
-            Text("切到后台立刻盖上计算器，离开超过设定时间回来就上锁。输错一次录一段 9 秒短片（带声音），存在独立的加密目录里，不用解锁也能写。")
+            Text(app.noPassword
+                 ? "需要防偷看时，先在「密码」里重新设置密码。"
+                 : "切到后台立刻盖上计算器，离开超过设定时间回来就上锁。输错一次录一段 9 秒短片（带声音），存在独立的加密目录里，不用解锁也能写。")
                 .font(.system(size: 12))
         }
     }
@@ -609,5 +645,75 @@ struct PermissionRow: View {
     private func openSettings() {
         guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
         UIApplication.shared.open(url)
+    }
+}
+
+
+// MARK: - 关闭密码后重新设置
+
+struct SetPasswordView: View {
+    @EnvironmentObject private var app: AppState
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var input = ""
+    @State private var confirmInput = ""
+    @State private var first = ""
+    @State private var stage = 0
+    @State private var errorText = ""
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Color(.systemBackground).ignoresSafeArea()
+                VStack(spacing: 22) {
+                    Text(stage == 0 ? "设置密码" : "再输一次")
+                        .font(.system(size: 22, weight: .semibold))
+                        .foregroundColor(.primary)
+                        .padding(.top, 20)
+                    Text("设置后，打开 App 需要输入这个 6 位密码。")
+                        .font(.system(size: 13))
+                        .foregroundColor(.secondary)
+
+                    PinPad(value: stage == 0 ? $input : $confirmInput, length: 6) { advance() }
+
+                    if !errorText.isEmpty {
+                        Text(errorText).foregroundColor(.red).font(.system(size: 14))
+                    }
+                    Spacer()
+                }
+            }
+            .navigationTitle("设置密码")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("取消") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func advance() {
+        if stage == 0 {
+            first = input
+            confirmInput = ""
+            stage = 1
+            errorText = ""
+        } else {
+            if confirmInput != first {
+                errorText = "两次不一致"
+                input = ""
+                confirmInput = ""
+                stage = 0
+                return
+            }
+            if app.enablePassword(first) {
+                dismiss()
+            } else {
+                errorText = "不能和假密码相同"
+                input = ""
+                confirmInput = ""
+                stage = 0
+            }
+        }
     }
 }

@@ -152,6 +152,90 @@ enum Keychain {
         guard SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess else { return nil }
         return out as? Data
     }
+
+    static func delete(_ account: String) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account
+        ]
+        SecItemDelete(query as CFDictionary)
+    }
+}
+
+// MARK: - 关闭密码（免密模式）
+
+/// 关闭密码后，主密钥存在本机安全存储里（钥匙串优先，写不进去就落受保护的文件），启动直接取出来开库。
+/// 照片本身仍是加密的，只是不再用 6 位密码派生密钥。
+struct NoPassRecord: Codable {
+    var key: Data
+    var verifier: Data
+    var headerFingerprint: String
+}
+
+enum NoPassStore {
+    static let account = "vault.nopass"
+    static let marker = Data("PrivateAlbum.noPassword.v1".utf8)
+
+    private static var directory: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("PrivateAlbum", isDirectory: true)
+    }
+
+    private static var fileURL: URL { directory.appendingPathComponent("nopass.key") }
+
+    static func load(matching slot: KeySlot? = nil) -> NoPassRecord? {
+        var records: [NoPassRecord] = []
+        if let data = Keychain.get(account),
+           let record = try? JSONDecoder().decode(NoPassRecord.self, from: data) {
+            records.append(record)
+        }
+        if let data = try? Data(contentsOf: fileURL),
+           let record = try? JSONDecoder().decode(NoPassRecord.self, from: data) {
+            records.append(record)
+        }
+        if let slot {
+            // 两处都可能有旧记录，只认和当前头部对得上的那条
+            return records.first { $0.headerFingerprint == fingerprint(slot) }
+        }
+        return records.first
+    }
+
+    /// 钥匙串优先；TrollStore 环境下钥匙串没权限时，用受文件保护加密的本地文件兜底。
+    /// 两边都写不进去才拒绝关闭密码，否则重启就取不回密钥。
+    static func save(key: SymmetricKey, header: VaultHeader) -> Bool {
+        let raw = key.withUnsafeBytes { Data($0) }
+        let verifier = VaultCrypto.encrypt(marker, key: key)
+        guard raw.count == 32, !verifier.isEmpty else { return false }
+        let record = NoPassRecord(
+            key: raw,
+            verifier: verifier,
+            headerFingerprint: fingerprint(header.real)
+        )
+        guard let data = try? JSONEncoder().encode(record) else { return false }
+
+        let keychainOK = Keychain.save(data, account: account)
+        var fileOK = false
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try data.write(to: fileURL, options: [.atomic, .completeFileProtection])
+            fileOK = true
+        } catch {
+            fileOK = false
+        }
+        return keychainOK || fileOK
+    }
+
+    static func clear() {
+        Keychain.delete(account)
+        try? FileManager.default.removeItem(at: fileURL)
+    }
+
+    static func fingerprint(_ slot: KeySlot) -> String {
+        var data = slot.salt
+        data.append(slot.wrapped)
+        return Vault.sha256(data)
+    }
 }
 
 // MARK: - 头部存储

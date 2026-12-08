@@ -31,14 +31,20 @@ struct RootView: View {
     private var resolvedScheme: ColorScheme { overrideScheme ?? scheme }
 
     var body: some View {
-        ZStack {
-            CalculatorView()
-
+        Group {
             if app.stage == .unlocked, let vault = app.vault {
+                // 相册必须是这一层的主视图，TabView / NavigationStack 不能再和
+                // 计算器并排塞进 ZStack；否则从后台回来导航栏会丢掉顶部安全区，
+                // 工具栏按钮直接顶到状态栏上。计算器改成盖在上面的 overlay。
                 AlbumRootView(vault: vault, mode: app.vaultMode)
-                    .opacity(app.obscured ? 0 : 1)
+                    .overlay {
+                        if app.obscured {
+                            CalculatorView()
+                        }
+                    }
                     .allowsHitTesting(!app.obscured)
-                    .transition(.opacity)
+            } else {
+                CalculatorView()
             }
         }
         .background(Color(.systemBackground).ignoresSafeArea())

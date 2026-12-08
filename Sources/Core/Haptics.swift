@@ -5,12 +5,14 @@ import UIKit
 enum Haptics {
     private static let light = UIImpactFeedbackGenerator(style: .light)
     private static let soft = UIImpactFeedbackGenerator(style: .soft)
+    private static let medium = UIImpactFeedbackGenerator(style: .medium)
     private static let notify = UINotificationFeedbackGenerator()
     private static let select = UISelectionFeedbackGenerator()
 
     static func prepare() {
         light.prepare()
         soft.prepare()
+        medium.prepare()
         notify.prepare()
         select.prepare()
     }
@@ -18,6 +20,11 @@ enum Haptics {
     /// 计算器按键：全外壳统一这一种
     static func key() {
         light.impactOccurred(intensity: 0.7)
+    }
+
+    /// 播放器长按 2 倍速：比 tap 重一点，能明确感到「已经进倍速了」
+    static func bump() {
+        medium.impactOccurred(intensity: 0.9)
     }
 
     static func tap() {

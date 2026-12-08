@@ -833,6 +833,7 @@ struct VideoPage: View {
     private func startBoost() {
         guard !boosting, isPlaying, let p = player else { return }
         boosting = true
+        Haptics.bump()
         cancelHide()
         withAnimation(.easeOut(duration: 0.15)) { showControls = false }
         p.rate = 2

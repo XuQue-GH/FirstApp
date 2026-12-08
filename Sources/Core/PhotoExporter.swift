@@ -13,13 +13,33 @@ enum PhotoExporter {
     static func save(items: [VaultItem], vault: Vault) async -> Outcome {
         let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
         guard status == .authorized || status == .limited else { return .denied }
+        guard !items.isEmpty else { return .empty }
 
+        // 一批 8 个，导完再解下一批，避免整册同时解密把内存顶爆
+        var saved = 0
+        var batch: [VaultItem] = []
+        for item in items {
+            batch.append(item)
+            if batch.count == 8 {
+                guard let count = await write(batch, vault: vault) else { return .failed }
+                saved += count
+                batch.removeAll(keepingCapacity: true)
+            }
+        }
+        if !batch.isEmpty {
+            guard let count = await write(batch, vault: vault) else { return .failed }
+            saved += count
+        }
+        return saved > 0 ? .saved(saved) : .empty
+    }
+
+    private static func write(_ items: [VaultItem], vault: Vault) async -> Int? {
         var payloads: [(Data, Bool)] = []
         for item in items {
             guard let plain = vault.plaintext(for: item) else { continue }
             payloads.append((plain, item.kind == "video"))
         }
-        guard !payloads.isEmpty else { return .empty }
+        guard !payloads.isEmpty else { return 0 }
 
         var tempFiles: [URL] = []
         let ok: Bool = await withCheckedContinuation { continuation in
@@ -41,7 +61,7 @@ enum PhotoExporter {
             }
         }
         tempFiles.forEach { try? FileManager.default.removeItem(at: $0) }
-        return ok ? .saved(payloads.count) : .failed
+        return ok ? payloads.count : nil
     }
 
     static func message(_ outcome: Outcome) -> String {

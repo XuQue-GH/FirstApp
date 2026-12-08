@@ -224,13 +224,12 @@ struct AlbumListView: View {
             ), titleVisibility: .visible) {
                 if let album = actionAlbum {
                     Button("改封面") {
-                        coverAlbum = album
                         actionAlbum = nil
+                        presentCover(album)
                     }
                     Button("重命名") {
-                        promptText = album.name
-                        prompt = .rename(album)
                         actionAlbum = nil
+                        presentRename(album)
                     }
                     Button(album.pinnedAt == nil ? "置顶" : "取消置顶") {
                         vault.setPinned(album, album.pinnedAt == nil)
@@ -242,8 +241,8 @@ struct AlbumListView: View {
                     }
                     if album.id != Vault.defaultAlbumId {
                         Button("删除相册", role: .destructive) {
-                            deletingAlbum = album
                             actionAlbum = nil
+                            presentDelete(album)
                         }
                     }
                 }
@@ -272,13 +271,12 @@ struct AlbumListView: View {
     @ViewBuilder
     private func albumMenu(_ album: Album) -> some View {
         Button {
-            coverAlbum = album
+            presentCover(album)
         } label: {
             Label("改封面", systemImage: "rectangle.on.rectangle")
         }
         Button {
-            promptText = album.name
-            prompt = .rename(album)
+            presentRename(album)
         } label: {
             Label("重命名", systemImage: "pencil")
         }
@@ -295,11 +293,31 @@ struct AlbumListView: View {
         }
         if album.id != Vault.defaultAlbumId {
             Button(role: .destructive) {
-                deletingAlbum = album
+                presentDelete(album)
             } label: {
                 Label("删除相册", systemImage: "trash")
             }
         }
+    }
+
+    private func presentCover(_ album: Album) {
+        afterDialog { coverAlbum = album }
+    }
+
+    private func presentRename(_ album: Album) {
+        afterDialog {
+            promptText = album.name
+            prompt = .rename(album)
+        }
+    }
+
+    private func presentDelete(_ album: Album) {
+        afterDialog { deletingAlbum = album }
+    }
+
+    /// 关闭当前弹层后再开下一个，iOS 16 上连续 present 会被吞
+    private func afterDialog(_ work: @escaping () -> Void) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
     }
 
     private func startExport(_ album: Album) {

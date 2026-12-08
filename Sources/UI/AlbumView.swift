@@ -146,7 +146,7 @@ struct AlbumListView: View {
                         .padding(.bottom, 20)
                     }
                 }
-            }
+
                 if let album = exportingAlbum {
                     ZStack {
                         Color.black.opacity(0.42).ignoresSafeArea()

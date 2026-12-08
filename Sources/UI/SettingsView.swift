@@ -17,6 +17,7 @@ struct SettingsView: View {
     @State private var showImport = false
     @State private var backupTick = 0
     @AppStorage("appearance.mode") private var appearanceMode = "system"
+    @AppStorage("video.loud") private var loudVideo = true
 
     var body: some View {
         NavigationStack {
@@ -124,6 +125,16 @@ struct SettingsView: View {
                     Text("存储")
                 } footer: {
                     Text("回收站里的也算在占用里，30 天后自动清掉。")
+                        .font(.system(size: 12))
+                }
+                .listRowBackground(Color(.secondarySystemBackground))
+
+                Section {
+                    Toggle("静音也出声", isOn: $loudVideo)
+                } header: {
+                    Text("视频播放")
+                } footer: {
+                    Text("开着走媒体播放通道，静音开关也响，但播放中灵动岛会亮起音频活动；关掉后跟随静音开关，灵动岛保持干净，也不会打断别的音乐。")
                         .font(.system(size: 12))
                 }
                 .listRowBackground(Color(.secondarySystemBackground))

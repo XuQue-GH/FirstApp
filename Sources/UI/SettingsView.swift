@@ -14,6 +14,7 @@ struct SettingsView: View {
     @State private var showRecoverySheet = false
     @State private var showRemoveDecoy = false
     @State private var showIntruders = false
+    @State private var showTrash = false
     @ObservedObject private var intruders = IntruderStore.shared
     @State private var showExport = false
     @State private var showImport = false
@@ -24,71 +25,6 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    Picker("外观", selection: $appearanceMode) {
-                        Text("跟随系统").tag("system")
-                        Text("浅色").tag("light")
-                        Text("深色").tag("dark")
-                    }
-                    .pickerStyle(.segmented)
-                    Text("跟随系统最不容易露馅。手动固定后，计算器会在手机的浅色模式里显示深色，旁人一看就不对。")
-                        .font(.system(size: 12))
-                        .foregroundColor(.secondary)
-                } header: {
-                    Text("外观")
-                }
-
-                Section {
-                    Picker("自动上锁", selection: Binding(
-                        get: { app.autoLockSeconds },
-                        set: { app.setAutoLock($0) }
-                    )) {
-                        Text("10 秒").tag(10.0)
-                        Text("20 秒").tag(20.0)
-                        Text("30 秒").tag(30.0)
-                    }
-                    Text("切到后台立刻盖上计算器，离开超过这个时间回来就上锁。")
-                        .font(.system(size: 12))
-                        .foregroundColor(.secondary)
-                } header: {
-                    Text("防偷看")
-                }
-
-                Section {
-                    Toggle("输错密码时录像", isOn: Binding(
-                        get: { app.captureIntruder },
-                        set: { app.setCaptureIntruder($0) }
-                    ))
-                    Button {
-                        showIntruders = true
-                    } label: {
-                        HStack {
-                            Text("闯入者记录").foregroundColor(.primary)
-                            Spacer()
-                            Text("\(intruders.items.count) 条").foregroundColor(.secondary)
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundColor(.secondary)
-                        }
-                    }
-                    Text("输错一次就录一段 9 秒短片（带声音），存在独立的加密目录里，不用解锁也能写。")
-                        .font(.system(size: 12))
-                        .foregroundColor(.secondary)
-                } header: {
-                    Text("闯入者")
-                }
-
-                Section {
-                    PermissionRow(kind: .camera)
-                    PermissionRow(kind: .microphone)
-                    PermissionRow(kind: .photos)
-                } header: {
-                    Text("权限管理")
-                } footer: {
-                    Text("相机和麦克风用于输错密码时的闯入者录像；相册权限只在删除或导出系统相册原图时才会用到。被拒绝后只能在系统设置里改，App 内不会再弹窗。")
-                        .font(.system(size: 12))
-                }
-
                 Section {
                     Button("修改 6 位密码") { showChangePin = true }
                     if app.vaultMode == .real {
@@ -111,6 +47,52 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Picker("自动上锁", selection: Binding(
+                        get: { app.autoLockSeconds },
+                        set: { app.setAutoLock($0) }
+                    )) {
+                        Text("10 秒").tag(10.0)
+                        Text("20 秒").tag(20.0)
+                        Text("30 秒").tag(30.0)
+                    }
+                    Toggle("输错密码时录像", isOn: Binding(
+                        get: { app.captureIntruder },
+                        set: { app.setCaptureIntruder($0) }
+                    ))
+                    Button {
+                        showIntruders = true
+                    } label: {
+                        HStack {
+                            Text("闯入者记录").foregroundColor(.primary)
+                            Spacer()
+                            Text("\(intruders.items.count) 条").foregroundColor(.secondary)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                } header: {
+                    Text("防偷看与闯入者")
+                } footer: {
+                    Text("切到后台立刻盖上计算器，离开超过设定时间回来就上锁。输错一次录一段 9 秒短片（带声音），存在独立的加密目录里，不用解锁也能写。")
+                        .font(.system(size: 12))
+                }
+
+                Section {
+                    Picker("外观", selection: $appearanceMode) {
+                        Text("跟随系统").tag("system")
+                        Text("浅色").tag("light")
+                        Text("深色").tag("dark")
+                    }
+                    .pickerStyle(.segmented)
+                } header: {
+                    Text("外观")
+                } footer: {
+                    Text("跟随系统最不容易露馅。手动固定后，计算器会在手机的浅色模式里显示深色，旁人一看就不对。")
+                        .font(.system(size: 12))
+                }
+
+                Section {
                     HStack {
                         Text("已加密照片")
                         Spacer()
@@ -129,14 +111,6 @@ struct SettingsView: View {
                         }
                         .font(.system(size: 14))
                     }
-                } header: {
-                    Text("存储")
-                } footer: {
-                    Text("回收站里的也算在占用里。")
-                        .font(.system(size: 12))
-                }
-
-                Section {
                     Picker("自动清理", selection: Binding(
                         get: { trashDays },
                         set: { days in
@@ -150,12 +124,35 @@ struct SettingsView: View {
                         Text("无限制").tag(0)
                     }
                     .pickerStyle(.segmented)
+                    Button {
+                        showTrash = true
+                    } label: {
+                        HStack {
+                            Text("回收站").foregroundColor(.primary)
+                            Spacer()
+                            Text("\(vault.trashedItems.count) 张").foregroundColor(.secondary)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(.secondary)
+                        }
+                    }
                 } header: {
-                    Text("回收站")
+                    Text("存储与回收站")
                 } footer: {
                     Text(trashDays == 0
-                         ? "不自动清理，回收站里的照片会一直留着，需要手动清空。"
-                         : "回收站里的照片超过 \(trashDays) 天自动清掉，也可以随时手动清空。")
+                         ? "回收站里的也算在占用里；当前不自动清理，需要手动清空。"
+                         : "回收站里的也算在占用里，超过 \(trashDays) 天自动清掉，也可以随时手动清空。")
+                        .font(.system(size: 12))
+                }
+
+                Section {
+                    PermissionRow(kind: .camera)
+                    PermissionRow(kind: .microphone)
+                    PermissionRow(kind: .photos)
+                } header: {
+                    Text("权限管理")
+                } footer: {
+                    Text("相机和麦克风用于输错密码时的闯入者录像；相册权限只在删除或导出系统相册原图时才会用到。被拒绝后只能在系统设置里改，App 内不会再弹窗。")
                         .font(.system(size: 12))
                 }
 
@@ -198,7 +195,6 @@ struct SettingsView: View {
                     Text("照片以 AES-256-GCM 单独加密存放，密钥由 6 位密码派生，只在本机。\n全部离线，不联网。")
                         .font(.system(size: 12))
                 }
-            }
             .scrollContentBackground(.hidden)
             .background(Color(.systemGroupedBackground).ignoresSafeArea())
             .navigationTitle("设置")
@@ -217,6 +213,9 @@ struct SettingsView: View {
             }
             .sheet(isPresented: $showIntruders) {
                 IntruderGridView()
+            }
+            .sheet(isPresented: $showTrash) {
+                TrashView(vault: vault)
             }
             .sheet(isPresented: $showRecoverySheet) {
                 if let code = recoveryCode {

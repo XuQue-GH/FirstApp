@@ -71,3 +71,21 @@ enum Theme {
     static let panel = Color(white: 0.09)
     static let textDim = Color(white: 0.55)
 }
+
+
+/// 按容器大小填满并裁掉溢出。
+/// 直接把 Image.resizable().scaledToFill() 放进 ZStack，竖图会把 ZStack 撑高，
+/// 压在上面的渐变和文字会被挤出可视区（相册卡片就踩过这个坑）。
+struct FillImage: View {
+    let image: UIImage
+
+    var body: some View {
+        GeometryReader { proxy in
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFill()
+                .frame(width: proxy.size.width, height: proxy.size.height)
+                .clipped()
+        }
+    }
+}

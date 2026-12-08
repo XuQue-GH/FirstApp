@@ -99,9 +99,7 @@ struct IntruderThumb: View {
                 }
                 .padding(4)
             } else if let image {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFill()
+                FillImage(image: image)
             }
         }
         .aspectRatio(1, contentMode: .fit)

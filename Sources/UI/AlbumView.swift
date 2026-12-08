@@ -448,9 +448,7 @@ struct AlbumCard: View {
                 ZStack(alignment: .bottomLeading) {
                     Rectangle().fill(Color(.tertiarySystemBackground))
                     if let cover {
-                        Image(uiImage: cover)
-                            .resizable()
-                            .scaledToFill()
+                        FillImage(image: cover)
                     } else {
                         Image(systemName: counts.photos + counts.videos == 0 ? "folder" : "photo.on.rectangle.angled")
                             .font(.system(size: 34, weight: .ultraLight))
@@ -1303,9 +1301,7 @@ struct ThumbCell: View {
                 ZStack {
                     Rectangle().fill(Color(.tertiarySystemBackground))
                     if let image {
-                        Image(uiImage: image)
-                            .resizable()
-                            .scaledToFill()
+                        FillImage(image: image)
                     }
                 }
             }

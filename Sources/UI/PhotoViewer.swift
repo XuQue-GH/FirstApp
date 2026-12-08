@@ -424,6 +424,13 @@ struct VideoPage: View {
     @State private var showOptions = false
     @State private var dragOffset: CGFloat = 0
 
+    @State private var reachedEnd = false
+    @State private var seekHint: String?
+    @State private var hintTask: Task<Void, Never>?
+    @State private var sideStart: Date?
+    @State private var sideTimer: Task<Void, Never>?
+    @State private var lastSideTap = Date.distantPast
+
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
@@ -454,6 +461,16 @@ struct VideoPage: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 7)
                     .background(Capsule().fill(Color.black.opacity(0.6)))
+            }
+
+            if let hint = seekHint {
+                Text(hint)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(Capsule().fill(Color.black.opacity(0.62)))
+                    .offset(y: -40)
             }
 
             if let label = scrubLabel {
@@ -495,6 +512,9 @@ struct VideoPage: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)) { _ in
             PlaybackAudio.deactivate()
+            reachedEnd = true
+            currentTime = duration
+            cancelHide()
             withAnimation(.easeOut(duration: 0.2)) { showControls = true }
         }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { note in
@@ -567,7 +587,7 @@ struct VideoPage: View {
                 Color.clear
                     .frame(width: geo.size.width * 0.28)
                     .contentShape(Rectangle())
-                    .gesture(boostGesture)
+                    .gesture(sideGesture(backward: true))
                 Color.clear
                     .contentShape(Rectangle())
                     .onTapGesture(count: 2) { handleDoubleTap() }
@@ -576,22 +596,47 @@ struct VideoPage: View {
                 Color.clear
                     .frame(width: geo.size.width * 0.28)
                     .contentShape(Rectangle())
-                    .gesture(boostGesture)
+                    .gesture(sideGesture(backward: false))
             }
         }
     }
 
-    private var boostGesture: some Gesture {
-        LongPressGesture(minimumDuration: 0.35, maximumDistance: 40)
-            .sequenced(before: DragGesture(minimumDistance: 0))
-            .onChanged { value in
-                if case .second(true, _) = value {
-                    startBoost()
-                }
-            }
-            .onEnded { _ in
-                endBoost()
-            }
+    // 左右两侧：按住 0.35 秒进 2 倍速，连点两下 ±5 秒
+    private func sideGesture(backward: Bool) -> some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { _ in sidePressBegan() }
+            .onEnded { _ in sidePressEnded(backward: backward) }
+    }
+
+    private func sidePressBegan() {
+        guard sideStart == nil else { return }
+        sideStart = Date()
+        sideTimer?.cancel()
+        sideTimer = Task {
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            if Task.isCancelled { return }
+            await MainActor.run { startBoost() }
+        }
+    }
+
+    private func sidePressEnded(backward: Bool) {
+        sideTimer?.cancel()
+        sideTimer = nil
+        let held = sideStart.map { Date().timeIntervalSince($0) } ?? 0
+        sideStart = nil
+        if boosting {
+            endBoost()
+            return
+        }
+        // 按太久但没进倍速（比如暂停中），不算点击
+        guard held < 0.5 else { return }
+        let now = Date()
+        if now.timeIntervalSince(lastSideTap) < 0.45 {
+            lastSideTap = .distantPast
+            jump(backward ? -5 : 5, hint: backward ? "后退 5 秒" : "前进 5 秒")
+        } else {
+            lastSideTap = now
+        }
     }
 
     private var closeGesture: some Gesture {
@@ -809,6 +854,10 @@ struct VideoPage: View {
         hideTask = nil
         tapWork?.cancel()
         tapWork = nil
+        sideTimer?.cancel()
+        sideTimer = nil
+        hintTask?.cancel()
+        hintTask = nil
         player?.pause()
         PlaybackAudio.deactivate()
         Vault.clearTempPlayback()
@@ -877,12 +926,38 @@ struct VideoPage: View {
         if isPlaying {
             p.pause()
         } else {
+            // 播完后再按播放 = 从头开始
+            if reachedEnd || (duration > 0 && currentTime >= duration - 0.15) {
+                p.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
+                currentTime = 0
+                reachedEnd = false
+            }
             PlaybackAudio.activate()
             p.play()
             p.rate = rateSetting
         }
         withAnimation(.easeOut(duration: 0.2)) { showControls = true }
         scheduleHide()
+    }
+
+    private func jump(_ delta: Double, hint: String) {
+        guard duration > 0 else { return }
+        seek(to: currentTime + delta)
+        showHint(hint)
+        withAnimation(.easeOut(duration: 0.2)) { showControls = true }
+        scheduleHide()
+    }
+
+    private func showHint(_ text: String) {
+        hintTask?.cancel()
+        withAnimation(.easeOut(duration: 0.12)) { seekHint = text }
+        hintTask = Task {
+            try? await Task.sleep(nanoseconds: 650_000_000)
+            if Task.isCancelled { return }
+            await MainActor.run {
+                withAnimation(.easeOut(duration: 0.2)) { seekHint = nil }
+            }
+        }
     }
 
     private func skip(_ delta: Double) {
@@ -898,6 +973,7 @@ struct VideoPage: View {
         p.seek(to: CMTime(seconds: target, preferredTimescale: 600),
                toleranceBefore: .zero, toleranceAfter: .zero)
         currentTime = target
+        if target < duration - 0.15 { reachedEnd = false }
     }
 
     private func scheduleHide() {

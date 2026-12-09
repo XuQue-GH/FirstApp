@@ -267,6 +267,7 @@ struct RecoveryView: View {
     @State private var firstPin = ""
     @State private var errorText = ""
     @State private var recoveredKey: SymmetricKey?
+    @State private var recoveredMode: VaultMode = .real
     @State private var failures = 0
     @State private var lockUntil: Date?
     @State private var now = Date()
@@ -363,7 +364,7 @@ struct RecoveryView: View {
 
             Spacer().frame(height: 20)
 
-            Text("恢复码在首次初始化时生成。没保存过就只能重装 App 了。")
+            Text("恢复码在设置里生成。没保存过就只能重装 App 了。")
                 .font(.system(size: 13))
                 .foregroundColor(palette.textDim)
                 .multilineTextAlignment(.center)
@@ -407,9 +408,10 @@ struct RecoveryView: View {
     private func verify() {
         guard lockedRemaining == 0 else { return }
         let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let key = app.verifyRecoveryCode(trimmed) {
+        if let hit = app.recoverAccount(with: trimmed) {
             Haptics.success()
-            recoveredKey = key
+            recoveredKey = hit.key
+            recoveredMode = hit.mode
             errorText = ""
             pinInput = ""
             firstPin = ""
@@ -429,9 +431,9 @@ struct RecoveryView: View {
 
     private func finish() {
         guard let key = recoveredKey else { return }
-        app.resetRealPassword(key: key, new: firstPin)
+        app.resetPassword(key: key, mode: recoveredMode, new: firstPin)
         dismiss()
-        app.unlockWithRecoveredKey(key)
+        app.unlockWithRecoveredKey(key, mode: recoveredMode)
     }
 }
 

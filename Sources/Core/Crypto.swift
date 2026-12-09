@@ -16,6 +16,8 @@ struct VaultHeader: Codable {
     var real: KeySlot
     var decoy: KeySlot?
     var recovery: KeySlot?
+    /// 第二空间自己的恢复码，只包住子密钥，不碰主空间的 recovery 槽
+    var decoyRecovery: KeySlot?
     /// 第二空间的数据密钥，用主密钥再包一层，改假密码时不会把里面的照片变成孤儿
     var decoyKeySealed: Data?
 }

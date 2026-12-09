@@ -4,31 +4,30 @@ import UniformTypeIdentifiers
 // MARK: - 备份状态
 
 enum BackupState {
-    private static let key = "lastExportAt"
-
-    static var lastExportAt: Date? {
-        get { UserDefaults.standard.object(forKey: key) as? Date }
-        set {
-            if let newValue {
-                UserDefaults.standard.set(newValue, forKey: key)
-            } else {
-                UserDefaults.standard.removeObject(forKey: key)
-            }
-        }
+    private static func key(for mode: VaultMode) -> String {
+        "lastExportAt.\(mode.rawValue)"
     }
 
-    static var daysSinceExport: Int? {
-        guard let last = lastExportAt else { return nil }
+    static func lastExportAt(for mode: VaultMode) -> Date? {
+        UserDefaults.standard.object(forKey: key(for: mode)) as? Date
+    }
+
+    static func markExport(for mode: VaultMode) {
+        UserDefaults.standard.set(Date(), forKey: key(for: mode))
+    }
+
+    static func daysSinceExport(for mode: VaultMode) -> Int? {
+        guard let last = lastExportAt(for: mode) else { return nil }
         return Calendar.current.dateComponents([.day], from: last, to: Date()).day
     }
 
-    static var needsReminder: Bool {
-        guard let days = daysSinceExport else { return true }
+    static func needsReminder(for mode: VaultMode) -> Bool {
+        guard let days = daysSinceExport(for: mode) else { return true }
         return days >= 60
     }
 
-    static var summary: String {
-        guard let days = daysSinceExport else { return "还没导出过" }
+    static func summary(for mode: VaultMode) -> String {
+        guard let days = daysSinceExport(for: mode) else { return "还没导出过" }
         if days <= 0 { return "今天导出过" }
         return "上次导出：\(days) 天前"
     }
@@ -128,7 +127,7 @@ struct ExportPackageView: View {
             do {
                 if !written { throw VaultPackage.PackageError() }
                 packageURL = url
-                BackupState.lastExportAt = Date()
+                BackupState.markExport(for: vault.mode)
                 Haptics.success()
             } catch {
                 errorText = "打包失败：可能是空间不够"

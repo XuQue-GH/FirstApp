@@ -89,7 +89,7 @@ struct AlbumListView: View {
 
                 ScrollView {
                     VStack(spacing: 12) {
-                        if vault.liveItems.count > 0 && BackupState.needsReminder {
+                        if vault.liveItems.count > 0 && BackupState.needsReminder(for: vault.mode) {
                             backupHint
                         }
                         if !intruders.items.isEmpty {
@@ -370,7 +370,7 @@ struct AlbumListView: View {
                 Image(systemName: "externaldrive.badge.exclamationmark")
                     .font(.system(size: 15))
                     .foregroundColor(.orange)
-                Text(BackupState.lastExportAt == nil ? "还没备份过，导出一个加密包吧" : "距上次备份已超过 60 天")
+                Text(BackupState.lastExportAt(for: vault.mode) == nil ? "还没备份过，导出一个加密包吧" : "距上次备份已超过 60 天")
                     .font(.system(size: 14))
                     .foregroundColor(.primary)
                 Spacer()

@@ -117,11 +117,19 @@ struct SettingsView: View {
         } header: {
             Text("密码")
         } footer: {
-            Text(app.noPassword
-                 ? "已关闭密码：打开 App 直接进入私密相册。照片仍以 AES-256-GCM 加密，主密钥保存在本机安全存储里。"
-                 : "假密码进去是另一套空相册，看不到这里的照片。")
+            Text(passwordFooterText)
                 .font(.system(size: 12))
         }
+    }
+
+    private var passwordFooterText: String {
+        if app.noPassword {
+            return "已关闭密码：打开 App 直接进入私密相册。照片仍以 AES-256-GCM 加密，主密钥保存在本机安全存储里。"
+        }
+        if app.vaultMode == .real {
+            return "假密码进去是另一套空相册，看不到这里的照片。"
+        }
+        return "照片以 AES-256-GCM 单独加密存放，密码只在本机校验。"
     }
 
     private var privacySection: some View {
@@ -245,7 +253,7 @@ struct SettingsView: View {
             HStack {
                 Text("上次备份")
                 Spacer()
-                Text(BackupState.summary).foregroundColor(.secondary)
+                Text(BackupState.summary(for: vault.mode)).foregroundColor(.secondary)
             }
             .id(backupTick)
         } header: {
@@ -258,11 +266,14 @@ struct SettingsView: View {
 
     private var aboutSection: some View {
         Section {
-            HStack {
-                Text("当前空间")
-                Spacer()
-                Text(app.vaultMode == .real ? "主空间" : "第二空间")
-                    .foregroundColor(.secondary)
+            // 主空间保留这一行；第二空间不显示，避免一眼看出还有另一个空间
+            if app.vaultMode == .real {
+                HStack {
+                    Text("当前空间")
+                    Spacer()
+                    Text("主空间")
+                        .foregroundColor(.secondary)
+                }
             }
             HStack {
                 Text("版本")

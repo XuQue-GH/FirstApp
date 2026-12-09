@@ -119,9 +119,9 @@ final class AppState: ObservableObject {
         }
     }
 
-    func unlockWithRecoveredKey(_ key: SymmetricKey) {
+    func unlockWithRecoveredKey(_ key: SymmetricKey, mode: VaultMode = .real) {
         resetFailures()
-        openVault(key: key, mode: .real)
+        openVault(key: key, mode: mode)
     }
 
     private func openVault(key: SymmetricKey, mode: VaultMode, silent: Bool = false) {
@@ -201,6 +201,7 @@ final class AppState: ObservableObject {
             real: slots.0,
             decoy: nil,
             recovery: slots.1,
+            decoyRecovery: nil,
             decoyKeySealed: nil
         )
         VaultHeaderStore.shared.save(header)
@@ -332,9 +333,13 @@ final class AppState: ObservableObject {
         var updated = header
         if vaultMode == .real {
             guard VaultCrypto.unwrap(header.real, password: current) != nil else { return false }
+            // 主密码不能和第二空间密码撞，否则解锁时会被主密码优先命中
+            if let decoy = header.decoy, VaultCrypto.unwrap(decoy, password: new) != nil { return false }
             updated.real = VaultCrypto.wrap(v.key, password: new)
         } else {
             guard let slot = header.decoy, VaultCrypto.unwrap(slot, password: current) != nil else { return false }
+            // 第二空间密码也不能和主密码撞，否则它永远进不去
+            if VaultCrypto.unwrap(header.real, password: new) != nil { return false }
             updated.decoy = VaultCrypto.wrap(v.key, password: new)
         }
         VaultHeaderStore.shared.save(updated)
@@ -351,16 +356,21 @@ final class AppState: ObservableObject {
 
         var updated = header
         let decoyKey: SymmetricKey
+        let reusedKey: Bool
         if let sealedData = header.decoyKeySealed,
            let raw = VaultCrypto.decrypt(sealedData, key: v.key),
            raw.count == 32 {
             decoyKey = SymmetricKey(data: raw)
+            reusedKey = true
         } else {
             decoyKey = VaultCrypto.newMasterKey()
+            reusedKey = false
         }
         let rawKey = decoyKey.withUnsafeBytes { Data($0) }
         updated.decoy = VaultCrypto.wrap(decoyKey, password: code)
         updated.decoyKeySealed = VaultCrypto.encrypt(rawKey, key: v.key)
+        // 换了新的子密钥，旧恢复码就解不开它了，必须一起失效
+        if !reusedKey { updated.decoyRecovery = nil }
         VaultHeaderStore.shared.save(updated)
         Vault.ensureDirs()
         return true
@@ -370,6 +380,8 @@ final class AppState: ObservableObject {
         guard let header = VaultHeaderStore.shared.load() else { return }
         var updated = header
         updated.decoy = nil
+        // 关闭后旧恢复码不能再把第二空间打开
+        updated.decoyRecovery = nil
         VaultHeaderStore.shared.save(updated)
     }
 
@@ -381,24 +393,49 @@ final class AppState: ObservableObject {
         let code = VaultCrypto.newRecoveryCode()
         guard let header = VaultHeaderStore.shared.load(), let v = vault else { return code }
         var updated = header
-        updated.recovery = VaultCrypto.wrap(v.key, password: code)
+        if vaultMode == .decoy {
+            // 第二空间恢复码只包子密钥 S，绝不能覆盖主空间的 recovery 槽
+            updated.decoyRecovery = VaultCrypto.wrap(v.key, password: code)
+        } else {
+            updated.recovery = VaultCrypto.wrap(v.key, password: code)
+        }
         VaultHeaderStore.shared.save(updated)
         return code
     }
 
-    func verifyRecoveryCode(_ code: String) -> SymmetricKey? {
-        guard let header = VaultHeaderStore.shared.load(), let slot = header.recovery else { return nil }
-        return VaultCrypto.unwrap(slot, password: code)
+    /// 恢复码既可能属于主空间，也可能属于第二空间；返回命中的密钥和空间
+    func recoverAccount(with code: String) -> (key: SymmetricKey, mode: VaultMode)? {
+        guard let header = VaultHeaderStore.shared.load() else { return nil }
+        if let slot = header.recovery, let key = VaultCrypto.unwrap(slot, password: code) {
+            return (key, .real)
+        }
+        if let slot = header.decoyRecovery, let key = VaultCrypto.unwrap(slot, password: code) {
+            return (key, .decoy)
+        }
+        return nil
     }
 
-    /// 用恢复码重设主密码
-    func resetRealPassword(key: SymmetricKey, new: String) {
+    func verifyRecoveryCode(_ code: String) -> SymmetricKey? {
+        recoverAccount(with: code)?.key
+    }
+
+    /// 用恢复码重设对应空间的密码
+    func resetPassword(key: SymmetricKey, mode: VaultMode, new: String) {
         guard let header = VaultHeaderStore.shared.load() else { return }
         var updated = header
-        updated.real = VaultCrypto.wrap(key, password: new)
+        if mode == .decoy {
+            updated.decoy = VaultCrypto.wrap(key, password: new)
+        } else {
+            updated.real = VaultCrypto.wrap(key, password: new)
+        }
         VaultHeaderStore.shared.save(updated)
         NoPassStore.clear()
         noPassword = false
+    }
+
+    /// 用恢复码重设主密码（保留旧调用）
+    func resetRealPassword(key: SymmetricKey, new: String) {
+        resetPassword(key: key, mode: .real, new: new)
     }
 
     // MARK: 自动上锁设置

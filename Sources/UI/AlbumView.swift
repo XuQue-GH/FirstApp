@@ -11,16 +11,22 @@ struct AlbumRootView: View {
     @ObservedObject var vault: Vault
     let mode: VaultMode
     @StateObject private var viewer = PhotoViewerCoordinator()
+    @State private var tab = 0
 
     var body: some View {
         ZStack {
-            TabView {
+            ZStack {
                 AlbumListView(vault: vault)
-                    .tabItem { Label("相册", systemImage: "square.grid.2x2.fill") }
+                    .opacity(tab == 0 ? 1 : 0)
+                    .zIndex(tab == 0 ? 1 : 0)
+
                 SettingsView(vault: vault)
-                    .tabItem { Label("设置", systemImage: "gearshape.fill") }
+                    .opacity(tab == 1 ? 1 : 0)
+                    .zIndex(tab == 1 ? 1 : 0)
             }
-            .tint(Theme.blue)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                LiquidTabBar(selection: $tab)
+            }
 
             if viewer.isPresented {
                 PhotoZoomOverlay(coordinator: viewer)

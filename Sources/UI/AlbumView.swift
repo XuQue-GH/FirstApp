@@ -10,15 +10,24 @@ import CoreTransferable
 struct AlbumRootView: View {
     @ObservedObject var vault: Vault
     let mode: VaultMode
+    @StateObject private var viewer = PhotoViewerCoordinator()
 
     var body: some View {
-        TabView {
-            AlbumListView(vault: vault)
-                .tabItem { Label("相册", systemImage: "square.grid.2x2.fill") }
-            SettingsView(vault: vault)
-                .tabItem { Label("设置", systemImage: "gearshape.fill") }
+        ZStack {
+            TabView {
+                AlbumListView(vault: vault)
+                    .tabItem { Label("相册", systemImage: "square.grid.2x2.fill") }
+                SettingsView(vault: vault)
+                    .tabItem { Label("设置", systemImage: "gearshape.fill") }
+            }
+            .tint(Theme.blue)
+
+            if viewer.isPresented {
+                PhotoZoomOverlay(coordinator: viewer)
+                    .zIndex(50)
+            }
         }
-        .tint(Theme.blue)
+        .environmentObject(viewer)
     }
 }
 
@@ -524,11 +533,12 @@ struct AlbumDetailView: View {
     @ObservedObject var vault: Vault
     let albumId: String
     @EnvironmentObject private var app: AppState
+    @EnvironmentObject private var viewer: PhotoViewerCoordinator
 
     @State private var pickerItems: [PhotosPickerItem] = []
     @State private var importing = false
     @State private var progressText = ""
-    @State private var viewerTarget: ViewerTarget?
+    @State private var cellFrames: [String: CGRect] = [:]
     @State private var selecting = false
     @State private var selected = Set<String>()
     @State private var showMove = false
@@ -565,7 +575,11 @@ struct AlbumDetailView: View {
                             if selecting {
                                 toggle(item)
                             } else if let idx = photos.firstIndex(of: item) {
-                                viewerTarget = ViewerTarget(index: idx)
+                                let frame = cellFrames[item.id] ?? .zero
+                                viewer.present(vault: vault, items: photos, startIndex: idx,
+                                               sourceFrame: frame,
+                                               frameFor: { id in cellFrames[id] },
+                                               image: ThumbCache.shared.cached(item.id))
                             }
                         } label: {
                             ThumbCell(vault: vault, item: item)
@@ -588,6 +602,14 @@ struct AlbumDetailView: View {
                                 }
                         }
                         .buttonStyle(PressScaleStyle(scale: 0.96, dim: 0.16, corner: 4))
+                        .background {
+                            GeometryReader { geo in
+                                Color.clear.preference(
+                                    key: ThumbFramePreferenceKey.self,
+                                    value: [item.id: geo.frame(in: .global)]
+                                )
+                            }
+                        }
                         .simultaneousGesture(
                             LongPressGesture(minimumDuration: 0.4)
                                 .onEnded { _ in enterSelection(item) }
@@ -596,6 +618,9 @@ struct AlbumDetailView: View {
                 }
                 .padding(.horizontal, 3)
                 .padding(.bottom, 90)
+                .onPreferenceChange(ThumbFramePreferenceKey.self) { frames in
+                    cellFrames = frames
+                }
             }
 
             if photos.isEmpty {
@@ -688,11 +713,6 @@ struct AlbumDetailView: View {
             let batch = newValue
             pickerItems = []
             Task { await importPhotos(batch) }
-        }
-        .fullScreenCover(item: $viewerTarget) { target in
-            PhotoViewer(vault: vault, items: photos, startIndex: target.index) { item in
-                vault.trash([item])
-            }
         }
         .sheet(isPresented: $showMove) {
             MoveToAlbumSheet(vault: vault) { targetAlbumId in

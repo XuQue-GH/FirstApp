@@ -5,16 +5,14 @@ import AVFoundation
 
 // MARK: - 大图
 
-struct ViewerTarget: Identifiable {
-    let id = UUID()
-    let index: Int
-}
-
 struct PhotoViewer: View {
     @ObservedObject var vault: Vault
     let items: [VaultItem]
     let startIndex: Int
     let onDelete: (VaultItem) -> Void
+    let onClose: (() -> Void)?
+    let onReady: (() -> Void)?
+    let onIndexChanged: ((Int) -> Void)?
 
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var app: AppState
@@ -23,11 +21,18 @@ struct PhotoViewer: View {
     @State private var exportMessage: String?
     @State private var exporting = false
 
-    init(vault: Vault, items: [VaultItem], startIndex: Int, onDelete: @escaping (VaultItem) -> Void) {
+    init(vault: Vault, items: [VaultItem], startIndex: Int,
+         onDelete: @escaping (VaultItem) -> Void,
+         onClose: (() -> Void)? = nil,
+         onReady: (() -> Void)? = nil,
+         onIndexChanged: ((Int) -> Void)? = nil) {
         self.vault = vault
         self.items = items
         self.startIndex = startIndex
         self.onDelete = onDelete
+        self.onClose = onClose
+        self.onReady = onReady
+        self.onIndexChanged = onIndexChanged
         _index = State(initialValue: startIndex)
     }
 
@@ -46,7 +51,9 @@ struct PhotoViewer: View {
                         if item.kind == "video" {
                             VideoPage(vault: vault, item: item)
                         } else {
-                            PhotoPage(vault: vault, item: item)
+                            PhotoPage(vault: vault, item: item, onLoad: {
+                                if item.id == items[startIndex].id { onReady?() }
+                            })
                         }
                     }
                     .tag(idx)
@@ -58,7 +65,7 @@ struct PhotoViewer: View {
             VStack {
                 HStack(spacing: 18) {
                     Button {
-                        dismiss()
+                        closeViewer()
                     } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 17, weight: .semibold))
@@ -107,6 +114,14 @@ struct PhotoViewer: View {
             }
         }
         .preferredColorScheme(.dark)
+        .onAppear {
+            if items.indices.contains(startIndex), items[startIndex].kind == "video" {
+                onReady?()
+            }
+        }
+        .onChange(of: index) { value in
+            onIndexChanged?(value)
+        }
         .onDisappear {
             Vault.clearTempPlayback()
         }
@@ -123,11 +138,19 @@ struct PhotoViewer: View {
             Button("删除", role: .destructive) {
                 guard index < items.count else { return }
                 onDelete(items[index])
-                dismiss()
+                closeViewer()
             }
             Button("取消", role: .cancel) { }
         } message: {
             Text("会先放进回收站。")
+        }
+    }
+
+    private func closeViewer() {
+        if let onClose {
+            onClose()
+        } else {
+            dismiss()
         }
     }
 
@@ -149,7 +172,14 @@ struct PhotoViewer: View {
 struct PhotoPage: View {
     let vault: Vault
     let item: VaultItem
+    let onLoad: (() -> Void)?
     @State private var image: UIImage?
+
+    init(vault: Vault, item: VaultItem, onLoad: (() -> Void)? = nil) {
+        self.vault = vault
+        self.item = item
+        self.onLoad = onLoad
+    }
 
     var body: some View {
         ZStack {
@@ -166,6 +196,7 @@ struct PhotoPage: View {
                 vault.displayImage(for: item)
             }.value
             image = loaded
+            onLoad?()
         }
     }
 }

@@ -20,6 +20,8 @@ struct PhotoViewer: View {
     @State private var showDeleteConfirm = false
     @State private var exportMessage: String?
     @State private var exporting = false
+    /// 视频页锁定后：不能翻到别的照片，顶部按钮也一并隐藏
+    @State private var locked = false
 
     init(vault: Vault, items: [VaultItem], startIndex: Int,
          onDelete: @escaping (VaultItem) -> Void,
@@ -49,7 +51,11 @@ struct PhotoViewer: View {
                 ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
                     Group {
                         if item.kind == "video" {
-                            VideoPage(vault: vault, item: item)
+                            VideoPage(vault: vault, item: item, locked: $locked,
+                                      onClose: { closeViewer() },
+                                      onReady: {
+                                          if item.id == items[startIndex].id { onReady?() }
+                                      })
                         } else {
                             PhotoPage(vault: vault, item: item, onLoad: {
                                 if item.id == items[startIndex].id { onReady?() }
@@ -61,52 +67,81 @@ struct PhotoViewer: View {
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
             .ignoresSafeArea()
+            // 锁定时整页不接收触摸：既不能左右翻到别的照片，也不能误触页面里的手势
+            .allowsHitTesting(!locked)
 
-            VStack {
-                HStack(spacing: 18) {
-                    Button {
-                        closeViewer()
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundColor(.white)
-                            .frame(width: 38, height: 38)
-                            .background(Circle().fill(Color.black.opacity(0.45)))
-                    }
-                    Spacer()
-                    Text("\(min(index + 1, items.count)) / \(items.count)")
-                        .font(.system(size: 14))
-                        .foregroundColor(.white.opacity(0.8))
-                    Spacer()
-                    Button {
-                        exportCurrent()
-                    } label: {
-                        Group {
-                            if exporting {
-                                ProgressView().tint(.white)
-                            } else {
-                                Image(systemName: "square.and.arrow.down")
-                                    .font(.system(size: 16, weight: .semibold))
-                                    .foregroundColor(.white)
-                            }
+            if !locked {
+                VStack {
+                    HStack(spacing: 18) {
+                        Button {
+                            closeViewer()
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundColor(.white)
+                                .frame(width: 44, height: 44)
+                                .background(Circle().fill(Color.black.opacity(0.45)))
+                                .contentShape(Circle())
                         }
-                        .frame(width: 38, height: 38)
-                        .background(Circle().fill(Color.black.opacity(0.45)))
-                    }
-                    Button {
-                        showDeleteConfirm = true
-                    } label: {
-                        Image(systemName: "trash")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundColor(.white)
-                            .frame(width: 38, height: 38)
+                        Spacer()
+                        Text("\(min(index + 1, items.count)) / \(items.count)")
+                            .font(.system(size: 14))
+                            .foregroundColor(.white.opacity(0.8))
+                        Spacer()
+                        Button {
+                            exportCurrent()
+                        } label: {
+                            Group {
+                                if exporting {
+                                    ProgressView().tint(.white)
+                                } else {
+                                    Image(systemName: "square.and.arrow.down")
+                                        .font(.system(size: 16, weight: .semibold))
+                                        .foregroundColor(.white)
+                                }
+                            }
+                            .frame(width: 44, height: 44)
                             .background(Circle().fill(Color.black.opacity(0.45)))
+                            .contentShape(Circle())
+                        }
+                        Button {
+                            showDeleteConfirm = true
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundColor(.white)
+                                .frame(width: 44, height: 44)
+                                .background(Circle().fill(Color.black.opacity(0.45)))
+                                .contentShape(Circle())
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.top, 4)
+
+                    Spacer()
+                }
+            }
+
+            if locked {
+                VStack {
+                    Spacer()
+                    HStack {
+                        Spacer()
+                        Button {
+                            locked = false
+                        } label: {
+                            Image(systemName: "lock.fill")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundColor(.white.opacity(0.85))
+                                .frame(width: 56, height: 56)
+                                .background(Circle().fill(Color.black.opacity(0.4)))
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.trailing, 14)
+                        .padding(.bottom, 22)
                     }
                 }
-                .padding(.horizontal, 18)
-                .padding(.top, 6)
-
-                Spacer()
             }
 
             if app.obscured {
@@ -426,6 +461,12 @@ struct VideoOptionsSheet: View {
 struct VideoPage: View {
     let vault: Vault
     let item: VaultItem
+    /// 锁定状态归查看器统一管：锁住后不能翻页，解锁按钮也由查看器绘制
+    @Binding var locked: Bool
+    /// 下拉关闭走查看器统一入口（查看器已不由 fullScreenCover 呈现）
+    var onClose: (() -> Void)? = nil
+    /// 播放器就绪（用于把缩略图快照换成真正的播放器）
+    var onReady: (() -> Void)? = nil
 
     @EnvironmentObject private var app: AppState
     @Environment(\.dismiss) private var dismiss
@@ -450,7 +491,6 @@ struct VideoPage: View {
     @State private var hideTask: Task<Void, Never>?
     @State private var tapWork: DispatchWorkItem?
 
-    @State private var locked = false
     @State private var boosting = false
     @State private var rateSetting: Float = 1
     @State private var showOptions = false
@@ -480,9 +520,7 @@ struct VideoPage: View {
                 gestureLayer
             }
 
-            if locked {
-                lockBadge
-            } else if showControls, player != nil {
+            if !locked, showControls, player != nil {
                 controls
             }
 
@@ -681,7 +719,11 @@ struct VideoPage: View {
             }
             .onEnded { value in
                 if value.translation.height > 130 {
-                    dismiss()
+                    if let onClose {
+                        onClose()
+                    } else {
+                        dismiss()
+                    }
                 } else {
                     withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { dragOffset = 0 }
                 }
@@ -705,36 +747,42 @@ struct VideoPage: View {
                         .font(.system(size: 12, weight: .medium, design: .monospaced))
                         .foregroundColor(.white.opacity(0.6))
                 }
-                HStack(spacing: 26) {
+                // 命中区放大到 60×56，按钮之间留 11pt 空隙，互不重叠
+                HStack(spacing: 11) {
                     Button { togglePlay() } label: {
                         Image(systemName: isPlaying ? "pause.fill" : "play.fill")
                             .font(.system(size: 26, weight: .medium))
                             .foregroundColor(.white)
-                            .frame(width: 52, height: 52)
+                            .frame(width: 60, height: 56)
+                            .contentShape(Rectangle())
                     }
                     Button { skip(-15) } label: {
                         Image(systemName: "gobackward.15")
                             .font(.system(size: 21))
                             .foregroundColor(.white)
-                            .frame(width: 46, height: 46)
+                            .frame(width: 60, height: 56)
+                            .contentShape(Rectangle())
                     }
                     Button { skip(15) } label: {
                         Image(systemName: "goforward.15")
                             .font(.system(size: 21))
                             .foregroundColor(.white)
-                            .frame(width: 46, height: 46)
+                            .frame(width: 60, height: 56)
+                            .contentShape(Rectangle())
                     }
                     Button { showOptions = true; cancelHide() } label: {
                         Image(systemName: "ellipsis")
                             .font(.system(size: 20, weight: .semibold))
                             .foregroundColor(.white)
-                            .frame(width: 46, height: 46)
+                            .frame(width: 60, height: 56)
+                            .contentShape(Rectangle())
                     }
                     Button { lockControls() } label: {
                         Image(systemName: "lock.open")
                             .font(.system(size: 17, weight: .semibold))
                             .foregroundColor(.white)
-                            .frame(width: 46, height: 46)
+                            .frame(width: 60, height: 56)
+                            .contentShape(Rectangle())
                     }
                 }
                 .buttonStyle(.plain)
@@ -768,7 +816,7 @@ struct VideoPage: View {
                     .frame(width: 14, height: 14)
                     .offset(x: max(0, width * ratio - 7))
             }
-            .frame(height: 18)
+            .frame(height: 30)
             .contentShape(Rectangle())
             .highPriorityGesture(
                 DragGesture(minimumDistance: 0)
@@ -799,30 +847,7 @@ struct VideoPage: View {
                     }
             )
         }
-        .frame(height: 22)
-    }
-
-    private var lockBadge: some View {
-        VStack {
-            Spacer()
-            HStack {
-                Spacer()
-                Button {
-                    locked = false
-                    withAnimation(.easeOut(duration: 0.2)) { showControls = true }
-                    scheduleHide()
-                } label: {
-                    Image(systemName: "lock.fill")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(.white.opacity(0.85))
-                        .frame(width: 42, height: 42)
-                        .background(Circle().fill(Color.black.opacity(0.4)))
-                }
-                .buttonStyle(.plain)
-                .padding(.trailing, 18)
-                .padding(.bottom, 26)
-            }
-        }
+        .frame(height: 30)
     }
 
     private var scrubLabel: String? {
@@ -845,6 +870,7 @@ struct VideoPage: View {
         }
         let made = AVPlayer(url: url)
         player = made
+        onReady?()
         if let d = made.currentItem?.duration, d.isNumeric {
             let seconds = CMTimeGetSeconds(d)
             if seconds.isFinite && seconds > 0 { duration = seconds }

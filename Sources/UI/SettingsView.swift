@@ -35,6 +35,15 @@ struct SettingsView: View {
                 permissionsSection
                 backupSection
                 aboutSection
+
+                // 给悬浮的底部标签栏留出滚动余量，否则最后一段说明文字会被压住
+                Section {
+                    Color.clear
+                        .frame(height: 96)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets())
+                }
             }
             .scrollContentBackground(.hidden)
             .background(Color(.systemGroupedBackground).ignoresSafeArea())

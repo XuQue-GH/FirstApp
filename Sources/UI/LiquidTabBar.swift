@@ -32,30 +32,17 @@ struct LiquidTabBar: View {
             ]
 
             ZStack(alignment: .topLeading) {
+                // 不用毛玻璃材质：模糊层每帧重算，切换标签时明显掉帧
                 Capsule()
-                    .fill(.ultraThinMaterial)
-                    .overlay {
-                        Capsule()
-                            .stroke(Color.primary.opacity(0.08), lineWidth: 0.5)
-                    }
+                    .fill(Color(.secondarySystemBackground).opacity(0.96))
                     .frame(width: containerWidth, height: containerHeight)
                     .offset(x: sideMargin, y: (geo.size.height - containerHeight) / 2)
 
+                // 选中胶囊同样去掉阴影和描边，只留一个纯色形状跟着动画走
                 Capsule()
-                    .fill(
-                        LinearGradient(
-                            colors: [Theme.blue.opacity(0.92), Theme.blue],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                    .overlay {
-                        Capsule()
-                            .stroke(Color.white.opacity(0.18), lineWidth: 0.5)
-                    }
+                    .fill(Theme.blue)
                     .frame(width: max(0, indicator.width), height: max(0, indicator.height))
                     .offset(x: indicator.minX, y: indicator.minY)
-                    .shadow(color: Theme.blue.opacity(0.28), radius: 8, y: 4)
 
                 HStack(spacing: gap) {
                     tabButton(index: 0, width: itemWidth, height: itemHeight)

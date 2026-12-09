@@ -3,6 +3,9 @@ import UIKit
 
 /// 从列表缩略图连续放大到全屏的大图查看器，关闭时再原路缩回。
 /// 覆盖层放在相册根视图上，才能盖住导航栏和底部标签栏。
+///
+/// 动画期间只画一张快照，不挂载真正的查看器；等放大结束再挂载，
+/// 否则查看器会一边解密所有页面一边跟着每一帧重排，卡成幻灯片。
 @MainActor
 final class PhotoViewerCoordinator: ObservableObject {
     struct Session: Identifiable {
@@ -14,8 +17,11 @@ final class PhotoViewerCoordinator: ObservableObject {
     }
 
     @Published private(set) var session: Session?
+    /// 0 = 缩略图原位，1 = 全屏
     @Published private(set) var progress: CGFloat = 1
-    @Published private(set) var chromeVisible = false
+    /// 查看器是否已经挂载（只在动画结束后为 true）
+    @Published private(set) var viewerMounted = false
+    /// 挂载后页面里的原图是否已就绪，就绪才把快照换掉
     @Published private(set) var viewerReady = false
     @Published private(set) var sourceFrame: CGRect = .zero
     @Published private(set) var image: UIImage?
@@ -30,31 +36,32 @@ final class PhotoViewerCoordinator: ObservableObject {
         self.session = session
         self.sourceFrame = sourceFrame
         self.image = image ?? ThumbCache.shared.cached(items[startIndex].id)
+        viewerMounted = false
         viewerReady = false
 
         guard sourceFrame != .zero else {
             progress = 1
-            chromeVisible = true
+            viewerMounted = true
             viewerReady = true
             return
         }
 
         progress = 0
-        chromeVisible = false
         let sessionID = session.id
         Task { @MainActor in
             await Task.yield()
             guard self.session?.id == sessionID else { return }
-            withAnimation(.spring(response: 0.42, dampingFraction: 0.88)) {
+            withAnimation(.spring(response: 0.36, dampingFraction: 0.9)) {
                 progress = 1
             }
-            try? await Task.sleep(nanoseconds: 360_000_000)
+            // 放大基本结束再挂载，动画期间画面上只有一张快照
+            try? await Task.sleep(nanoseconds: 330_000_000)
             guard self.session?.id == sessionID else { return }
-            withAnimation(.easeOut(duration: 0.16)) {
-                chromeVisible = true
+            withAnimation(.easeOut(duration: 0.14)) {
+                viewerMounted = true
             }
-            // 大图解密偶尔会慢；不能让用户卡在一张没有关闭按钮的快照上
-            try? await Task.sleep(nanoseconds: 450_000_000)
+            // 原图偶尔解密很慢；不能让用户卡在一张没有关闭按钮的快照上
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
             guard self.session?.id == sessionID else { return }
             if !viewerReady {
                 withAnimation(.easeInOut(duration: 0.16)) {
@@ -65,7 +72,7 @@ final class PhotoViewerCoordinator: ObservableObject {
     }
 
     func markReady() {
-        guard session != nil, !viewerReady else { return }
+        guard session != nil, viewerMounted, !viewerReady else { return }
         withAnimation(.easeInOut(duration: 0.18)) {
             viewerReady = true
         }
@@ -93,19 +100,22 @@ final class PhotoViewerCoordinator: ObservableObject {
     func close() {
         guard let session else { return }
         let sessionID = session.id
-        chromeVisible = false
-        viewerReady = false
+        // 先把查看器摘掉，露出全屏快照，再缩回原位
+        withAnimation(.easeOut(duration: 0.1)) {
+            viewerReady = false
+        }
+        viewerMounted = false
         guard sourceFrame != .zero else {
             self.session = nil
             image = nil
             progress = 1
             return
         }
-        withAnimation(.easeInOut(duration: 0.28)) {
+        withAnimation(.easeInOut(duration: 0.26)) {
             progress = 0
         }
         Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 300_000_000)
+            try? await Task.sleep(nanoseconds: 290_000_000)
             guard self.session?.id == sessionID else { return }
             self.session = nil
             self.image = nil
@@ -129,25 +139,30 @@ struct PhotoZoomOverlay: View {
                          width: rawStart.width,
                          height: rawStart.height)
             let p = min(max(coordinator.progress, 0), 1)
-            let rect = interpolate(from: startRect, to: fullRect, progress: p)
-            let showViewer = coordinator.chromeVisible && coordinator.viewerReady
+            // 容器从缩略图矩形走到全屏
+            let container = interpolate(from: startRect, to: fullRect, progress: p)
+            // 图片本身从「填满缩略图」走到「全屏等比完整显示」，两段都不跳变
+            let fitRect = aspectFitRect(for: coordinator.image, in: fullRect)
+            let picture = interpolate(from: startRect, to: fitRect, progress: p)
+            let showViewer = coordinator.viewerMounted && coordinator.viewerReady
+            let showSnapshot = coordinator.image != nil && !showViewer
 
             ZStack {
                 Color.black
                     .opacity(Double(p))
                     .contentShape(Rectangle())
 
-                if let image = coordinator.image {
+                if showSnapshot, let image = coordinator.image {
                     Image(uiImage: image)
                         .resizable()
-                        .scaledToFill()
-                        .frame(width: rect.width, height: rect.height)
+                        .frame(width: max(1, picture.width), height: max(1, picture.height))
+                        .position(x: picture.midX, y: picture.midY)
+                        .frame(width: max(1, container.width), height: max(1, container.height))
+                        .position(x: container.midX, y: container.midY)
                         .clipped()
-                        .position(x: rect.midX, y: rect.midY)
-                        .opacity(showViewer ? 0 : 1)
                 }
 
-                if let session = coordinator.session {
+                if coordinator.viewerMounted, let session = coordinator.session {
                     PhotoViewer(
                         vault: session.vault,
                         items: session.items,
@@ -164,6 +179,16 @@ struct PhotoZoomOverlay: View {
             .frame(width: geo.size.width, height: geo.size.height)
         }
         .ignoresSafeArea()
+    }
+
+    private func aspectFitRect(for image: UIImage?, in bounds: CGRect) -> CGRect {
+        guard let image, image.size.width > 0, image.size.height > 0 else { return bounds }
+        let scale = min(bounds.width / image.size.width, bounds.height / image.size.height)
+        let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+        return CGRect(x: bounds.midX - size.width / 2,
+                      y: bounds.midY - size.height / 2,
+                      width: size.width,
+                      height: size.height)
     }
 
     private func interpolate(from start: CGRect, to end: CGRect, progress: CGFloat) -> CGRect {

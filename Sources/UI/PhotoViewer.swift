@@ -747,44 +747,46 @@ struct VideoPage: View {
                         .font(.system(size: 12, weight: .medium, design: .monospaced))
                         .foregroundColor(.white.opacity(0.6))
                 }
-                // 命中区放大到 60×56，按钮之间留 11pt 空隙，互不重叠
-                HStack(spacing: 11) {
+                // 五枚按钮均分整行：整块都算命中区，中间没有点不中的缝
+                // 各按钮边界首尾相接但不重叠，不会误触到相邻按钮
+                HStack(spacing: 0) {
                     Button { togglePlay() } label: {
                         Image(systemName: isPlaying ? "pause.fill" : "play.fill")
                             .font(.system(size: 26, weight: .medium))
                             .foregroundColor(.white)
-                            .frame(width: 60, height: 56)
+                            .frame(maxWidth: .infinity, minHeight: 56)
                             .contentShape(Rectangle())
                     }
                     Button { skip(-15) } label: {
                         Image(systemName: "gobackward.15")
                             .font(.system(size: 21))
                             .foregroundColor(.white)
-                            .frame(width: 60, height: 56)
+                            .frame(maxWidth: .infinity, minHeight: 56)
                             .contentShape(Rectangle())
                     }
                     Button { skip(15) } label: {
                         Image(systemName: "goforward.15")
                             .font(.system(size: 21))
                             .foregroundColor(.white)
-                            .frame(width: 60, height: 56)
+                            .frame(maxWidth: .infinity, minHeight: 56)
                             .contentShape(Rectangle())
                     }
                     Button { showOptions = true; cancelHide() } label: {
                         Image(systemName: "ellipsis")
                             .font(.system(size: 20, weight: .semibold))
                             .foregroundColor(.white)
-                            .frame(width: 60, height: 56)
+                            .frame(maxWidth: .infinity, minHeight: 56)
                             .contentShape(Rectangle())
                     }
                     Button { lockControls() } label: {
                         Image(systemName: "lock.open")
                             .font(.system(size: 17, weight: .semibold))
                             .foregroundColor(.white)
-                            .frame(width: 60, height: 56)
+                            .frame(maxWidth: .infinity, minHeight: 56)
                             .contentShape(Rectangle())
                     }
                 }
+                .frame(maxWidth: .infinity)
                 .buttonStyle(.plain)
             }
             .padding(.horizontal, 24)

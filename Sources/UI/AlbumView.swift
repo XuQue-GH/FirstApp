@@ -677,6 +677,14 @@ struct AlbumDetailView: View {
         }
         .animation(.easeOut(duration: 0.18), value: importNotice)
         .animation(.spring(response: 0.34, dampingFraction: 0.88), value: selecting)
+        // 预览时把导航栏一起藏掉，否则它会盖在查看器上方，看起来像“卡住”
+        // 补 44pt 顶部安全区，导航栏消失时列表不会整体上移，缩略图起落位置仍然对得上
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if viewer.isPresented {
+                Color.clear.frame(height: 44)
+            }
+        }
+        .toolbar(viewer.isPresented ? .hidden : .visible, for: .navigationBar)
         .navigationTitle(album?.name ?? "相册")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

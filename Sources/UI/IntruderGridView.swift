@@ -201,7 +201,7 @@ struct IntruderVideoView: View {
         ZStack {
             Color.black
             if let player {
-                PlayerSurface(player: player)
+                VideoSurface(player: player, fill: .fit)
             } else {
                 ProgressView().tint(.white)
             }

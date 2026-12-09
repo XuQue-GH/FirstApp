@@ -4,12 +4,23 @@ import UniformTypeIdentifiers
 // MARK: - 备份状态
 
 enum BackupState {
+    private static let legacyKey = "lastExportAt"
+
     private static func key(for mode: VaultMode) -> String {
         "lastExportAt.\(mode.rawValue)"
     }
 
     static func lastExportAt(for mode: VaultMode) -> Date? {
-        UserDefaults.standard.object(forKey: key(for: mode)) as? Date
+        let defaults = UserDefaults.standard
+        if let date = defaults.object(forKey: key(for: mode)) as? Date {
+            return date
+        }
+        // 1.3.11 之前只有一个全局备份时间；升级后归给主空间，不能把主空间的状态弄丢
+        if mode == .real, let date = defaults.object(forKey: legacyKey) as? Date {
+            defaults.set(date, forKey: key(for: mode))
+            return date
+        }
+        return nil
     }
 
     static func markExport(for mode: VaultMode) {

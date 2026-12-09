@@ -72,7 +72,8 @@ final class PhotoViewerCoordinator: ObservableObject {
     }
 
     func markReady() {
-        guard session != nil, viewerMounted, !viewerReady else { return }
+        // 视频可能在放大动画结束前就准备好了；先记下，等 viewerMounted 后一起显示
+        guard session != nil, !viewerReady else { return }
         withAnimation(.easeInOut(duration: 0.18)) {
             viewerReady = true
         }

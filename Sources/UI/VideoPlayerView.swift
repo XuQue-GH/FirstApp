@@ -67,10 +67,16 @@ final class VideoPlayerModel: ObservableObject {
     private var loadID = UUID()
     private var resumeAfterInterruption = false
 
+    private static let rateKey = "video.playbackRate"
+
     init(vault: Vault, item: VaultItem) {
         self.vault = vault
         self.item = item
         duration = max(0, item.duration ?? 0)
+        let saved = UserDefaults.standard.double(forKey: Self.rateKey)
+        if saved >= 0.5, saved <= 2.0 {
+            rate = Float(saved)
+        }
     }
 
     func load() async {
@@ -167,6 +173,7 @@ final class VideoPlayerModel: ObservableObject {
 
     func setRate(_ value: Float) {
         rate = value
+        UserDefaults.standard.set(Double(value), forKey: Self.rateKey)
         guard let player else { return }
         if player.timeControlStatus != .paused {
             player.rate = value
@@ -514,12 +521,12 @@ struct VideoPlayerView: View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            if let player = model.player {
+            if model.failed {
+                failureView
+            } else if let player = model.player {
                 VideoSurface(player: player, fill: model.fillMode)
                     .ignoresSafeArea()
                     .allowsHitTesting(false)
-            } else if model.failed {
-                failureView
             } else {
                 decryptingView
             }

@@ -565,7 +565,8 @@ final class VideoPlayerModel: NSObject, ObservableObject {
             if isBuffering { isBuffering = false }
             watchdog?.cancel()
             watchdog = nil
-        } else if wasPlaying, lastPosition >= 0.97 || (duration > 0 && currentTime >= duration - 1) {
+        } else if wasPlaying, player.state != .paused,
+                  lastPosition >= 0.97 || (duration > 0 && currentTime >= duration - 1) {
             finish()
         }
         wasPlaying = player.isPlaying

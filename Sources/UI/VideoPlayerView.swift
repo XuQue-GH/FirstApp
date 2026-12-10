@@ -134,6 +134,20 @@ final class VideoPlayerModel: NSObject, ObservableObject {
         setCurrentTime(0)
         duration = max(0, item.duration ?? 0)
 
+        // 相邻页只是暂停时保留已解密文件，回来直接复用，避免重复解密整个视频。
+        if let cached = self.url, FileManager.default.fileExists(atPath: cached.path) {
+            self.isDecrypting = false
+            self.isLoaded = true
+            self.isBuffering = true
+            self.player.media = VLCMedia(url: cached)
+            if self.drawableView != nil {
+                self.beginPlayback()
+            } else {
+                self.pendingStart = true
+            }
+            return
+        }
+
         let url = await Task.detached(priority: .userInitiated) { [vault, item] () -> URL? in
             vault.makeTempPlaintext(for: item, ext: "mov")
         }.value
@@ -198,7 +212,8 @@ final class VideoPlayerModel: NSObject, ObservableObject {
         stopping = true
         player.stop()
         player.drawable = nil
-        drawableView = nil
+        // 注意：drawableView 不清空。TabView 换页时 SwiftUI 不会重建
+        // VLCVideoSurface，清空后回来就没有 drawable 可以重新挂载。
         if wasLoaded { deactivateAudio() }
         isLoaded = false
         isPlaying = false
@@ -207,8 +222,8 @@ final class VideoPlayerModel: NSObject, ObservableObject {
         setCurrentTime(0)
         if removeFile, let url {
             try? FileManager.default.removeItem(at: url)
+            self.url = nil
         }
-        url = nil
     }
 
     private func beginPlayback() {
@@ -219,6 +234,7 @@ final class VideoPlayerModel: NSObject, ObservableObject {
         lastTimeValue = currentTime
         lastTimeUpdateAt = CACurrentMediaTime()
         liveRate = rate
+        if let drawableView { player.drawable = drawableView }
         applyPlaybackPreferences()
         activateAudio()
         player.play()
@@ -935,7 +951,8 @@ struct VideoPlayerView: View {
             if isActive {
                 await model.load()
             } else {
-                model.stop()
+                // 只停播，不删除临时文件；真正离开查看器时由 onDisappear 删除。
+                model.stop(removeFile: false)
             }
         }
         .onAppear { model.onAdvance = onAdvance }

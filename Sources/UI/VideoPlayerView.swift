@@ -836,7 +836,6 @@ struct VideoPlayerView: View {
 
     @EnvironmentObject private var app: AppState
     @StateObject private var model: VideoPlayerModel
-    @State private var retryToken = 0
     @State private var announcedReady = false
     @State private var dragOffset: CGFloat = 0
     @State private var sideStart: Date?
@@ -947,7 +946,7 @@ struct VideoPlayerView: View {
             }
         }
         .offset(y: dragOffset)
-        .task(id: "\(item.id)-\(retryToken)-\(isActive)") {
+        .task(id: "\(item.id)-\(isActive)") {
             if isActive {
                 await model.load()
             } else {
@@ -1168,7 +1167,7 @@ struct VideoPlayerView: View {
                 .font(.system(size: 15))
                 .foregroundColor(.white.opacity(0.8))
             Button {
-                retryToken += 1
+                model.retry()
             } label: {
                 Text("重试")
                     .font(.system(size: 15, weight: .medium))

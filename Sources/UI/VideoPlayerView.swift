@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 import AVKit
 import AVFoundation
+import MobileVLCKit
 
 // MARK: - 循环与画面模式
 
@@ -21,15 +22,17 @@ enum VideoFillMode: String, CaseIterable, Identifiable {
 // MARK: - 播放器模型
 
 /// 一个视频页的全部状态。
-/// 播放进度用 AVPlayer 的 time observer 每 0.1 秒取一次，
-/// 进度条本身再用 TimelineView 按屏幕刷新率读 player.currentTime()，
-/// 这样拖动和进度条都是连续的，又不会让整页控件每秒重排几十次。
-@MainActor
-final class VideoPlayerModel: ObservableObject {
+/// 播放内核从 AVPlayer 换成 MobileVLCKit：解密出来的临时文件直接交给 VLC，
+/// 这样 MKV、AVI、RMVB 这类 AVFoundation 解不了的封装也能播放。
+/// 进度用 VLC 的 0.25 秒定时器与 timeChanged 回调更新，
+/// 进度条本身再用 TimelineView 按屏幕刷新率直接读 VLC 的当前时间。
+final class VideoPlayerModel: NSObject, ObservableObject {
     let vault: Vault
     let item: VaultItem
 
-    @Published private(set) var player: AVPlayer?
+    let player = VLCMediaPlayer()
+
+    @Published private(set) var isLoaded = false
     @Published private(set) var duration: Double = 0
     @Published private(set) var currentTime: Double = 0
     @Published private(set) var isPlaying = false
@@ -40,9 +43,13 @@ final class VideoPlayerModel: ObservableObject {
     @Published private(set) var reachedEnd = false
 
     @Published var rate: Float = 1
-    @Published var isMuted = false
+    @Published var isMuted = false {
+        didSet { player.audio?.isMuted = isMuted }
+    }
     @Published var loopMode: VideoLoopMode = .off
-    @Published var fillMode: VideoFillMode = .fit
+    @Published var fillMode: VideoFillMode = .fit {
+        didSet { applyFillMode() }
+    }
     @Published var showControls = true
     @Published var showPlaybackSheet = false
     @Published var showPlaylist = false
@@ -55,16 +62,23 @@ final class VideoPlayerModel: ObservableObject {
     /// 列表循环播完时由页面接到下一段
     var onAdvance: (() -> Void)?
 
-    private var itemStatus: NSKeyValueObservation?
-    private var timeControlStatus: NSKeyValueObservation?
-    private var keepUpStatus: NSKeyValueObservation?
-    private var timeObserver: Any?
-    private var endObserver: NSObjectProtocol?
-    private var interruptObserver: NSObjectProtocol?
-    private var routeObserver: NSObjectProtocol?
+    private let delegateProxy = VLCDelegateProxy()
+    private var url: URL?
+    private var drawableView: UIView?
+    private var pendingStart = false
+    private var started = false
+    private var stopping = false
+    private var ignoreStopUntil: Date?
+    private var timer: Timer?
+    private var timeLockUntil: Date?
+    private var lastPosition: Double = 0
+    private var wasPlaying = false
     private var hideTask: Task<Void, Never>?
     private var readyTask: Task<Void, Never>?
+    private var watchdog: DispatchWorkItem?
     private var loadID = UUID()
+    private var interruptObserver: NSObjectProtocol?
+    private var routeObserver: NSObjectProtocol?
     private var resumeAfterInterruption = false
 
     private static let rateKey = "video.playbackRate"
@@ -73,18 +87,39 @@ final class VideoPlayerModel: ObservableObject {
         self.vault = vault
         self.item = item
         duration = max(0, item.duration ?? 0)
+        super.init()
+
+        delegateProxy.model = self
+        player.delegate = delegateProxy
+        player.scaleFactor = 0
+
         let saved = UserDefaults.standard.double(forKey: Self.rateKey)
         if saved >= 0.5, saved <= 2.0 {
             rate = Float(saved)
         }
+
+        registerAudioObservers()
     }
 
+    deinit {
+        timer?.invalidate()
+        watchdog?.cancel()
+        if let interruptObserver { NotificationCenter.default.removeObserver(interruptObserver) }
+        if let routeObserver { NotificationCenter.default.removeObserver(routeObserver) }
+        player.delegate = nil
+        player.stop()
+    }
+
+    // MARK: 加载与停止
+
+    @MainActor
     func load() async {
         stop(removeFile: false)
         let id = UUID()
         loadID = id
         failed = false
         isDecrypting = true
+        isLoaded = false
         isReady = false
         isBuffering = true
         reachedEnd = false
@@ -95,24 +130,29 @@ final class VideoPlayerModel: ObservableObject {
             vault.makeTempPlaintext(for: item, ext: "mov")
         }.value
 
-        guard loadID == id, !Task.isCancelled else { return }
-        guard let url else {
-            isDecrypting = false
-            isBuffering = false
-            failed = true
-            return
+        await MainActor.run { [weak self] in
+            guard let self else { return }
+            guard self.loadID == id else {
+                if let url { try? FileManager.default.removeItem(at: url) }
+                return
+            }
+            guard let url else {
+                self.isDecrypting = false
+                self.isBuffering = false
+                self.failed = true
+                return
+            }
+            self.url = url
+            self.isDecrypting = false
+            self.isLoaded = true
+            self.isBuffering = true
+            self.player.media = VLCMedia(url: url)
+            if self.drawableView != nil {
+                self.beginPlayback()
+            } else {
+                self.pendingStart = true
+            }
         }
-
-        let made = AVPlayer(url: url)
-        made.actionAtItemEnd = .pause
-        made.isMuted = isMuted
-        player = made
-        isDecrypting = false
-        observe(made, id: id)
-        PlaybackAudio.activate()
-        made.play()
-        made.rate = rate
-        scheduleHide()
     }
 
     func retry() {
@@ -120,39 +160,121 @@ final class VideoPlayerModel: ObservableObject {
         Task { await load() }
     }
 
+    func attach(_ view: UIView) {
+        drawableView = view
+        player.drawable = view
+        applyFillMode()
+        if pendingStart { beginPlayback() }
+    }
+
+    func detach(_ view: UIView) {
+        if let current = player.drawable as? UIView, current === view {
+            player.drawable = nil
+        }
+        if drawableView === view {
+            drawableView = nil
+        }
+    }
+
+    func stop(removeFile: Bool = true) {
+        loadID = UUID()
+        pendingStart = false
+        started = false
+        cancelHide()
+        readyTask?.cancel()
+        readyTask = nil
+        watchdog?.cancel()
+        watchdog = nil
+        timer?.invalidate()
+        timer = nil
+        stopping = true
+        player.stop()
+        player.drawable = nil
+        drawableView = nil
+        PlaybackAudio.deactivate()
+        isLoaded = false
+        isPlaying = false
+        isBuffering = false
+        if removeFile, let url {
+            try? FileManager.default.removeItem(at: url)
+        }
+        url = nil
+    }
+
+    private func beginPlayback() {
+        guard isLoaded else { return }
+        pendingStart = false
+        stopping = false
+        ignoreStopUntil = Date().addingTimeInterval(1.2)
+        applyPlaybackPreferences()
+        PlaybackAudio.activate()
+        player.play()
+        started = true
+        startTimer()
+        armWatchdog()
+        scheduleHide()
+    }
+
     // MARK: 播放控制
 
     func togglePlay() {
-        guard let player else { return }
-        if isPlaying {
-            player.pause()
-            PlaybackAudio.deactivate()
-            cancelHide()
-            withAnimation(.easeOut(duration: 0.18)) { showControls = true }
+        if reachedEnd {
+            replay()
             return
         }
-        play()
+        if isPlaying {
+            pause()
+        } else {
+            play()
+        }
     }
 
     func play() {
-        guard let player else { return }
+        guard isLoaded else { return }
         if reachedEnd || (duration > 0 && currentTime >= duration - 0.2) {
-            player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
-            currentTime = 0
-            reachedEnd = false
+            replay()
+            return
         }
         PlaybackAudio.activate()
         player.play()
         player.rate = rate
+        isPlaying = true
+        isBuffering = true
         withAnimation(.easeOut(duration: 0.18)) { showControls = true }
         scheduleHide()
     }
 
     func pause() {
-        player?.pause()
+        guard isLoaded else { return }
+        player.pause()
+        isPlaying = false
+        isBuffering = false
         PlaybackAudio.deactivate()
         cancelHide()
         withAnimation(.easeOut(duration: 0.18)) { showControls = true }
+    }
+
+    func replay() {
+        guard let url else { return }
+        stopping = true
+        player.stop()
+        player.media = VLCMedia(url: url)
+        stopping = false
+
+        failed = false
+        reachedEnd = false
+        currentTime = 0
+        lastPosition = 0
+        wasPlaying = false
+        isPlaying = true
+        isBuffering = true
+        ignoreStopUntil = Date().addingTimeInterval(1.2)
+        player.rate = rate
+        applyFillMode()
+        PlaybackAudio.activate()
+        player.play()
+        if timer == nil { startTimer() }
+        scheduleHide()
     }
 
     func skip(_ seconds: Double) {
@@ -163,26 +285,75 @@ final class VideoPlayerModel: ObservableObject {
     }
 
     func seek(to seconds: Double) {
-        guard let player, duration > 0 else { return }
+        guard isLoaded, duration > 0 else { return }
         let target = min(max(0, seconds), duration)
-        player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
-                    toleranceBefore: .zero, toleranceAfter: .zero)
+        if reachedEnd {
+            seekFromEnded(to: target)
+            return
+        }
+        player.time = vlcTime(target)
         currentTime = target
         if target < duration - 0.2 { reachedEnd = false }
+    }
+
+    private func seekFromEnded(to target: Double) {
+        guard let url else { return }
+        stopping = true
+        player.stop()
+        player.media = VLCMedia(url: url)
+        stopping = false
+
+        failed = false
+        reachedEnd = false
+        isBuffering = true
+        currentTime = target
+        lastPosition = duration > 0 ? min(max(target / duration, 0), 1) : 0
+        isPlaying = true
+        ignoreStopUntil = Date().addingTimeInterval(1.2)
+        player.rate = rate
+        applyFillMode()
+        PlaybackAudio.activate()
+        player.play()
+        if timer == nil { startTimer() }
+        timeLockUntil = Date().addingTimeInterval(1.2)
+
+        // VLC 只有在开始播放后才接受定位，定位两次保证生效；
+        // 与 VLCPlayer 的 0.4.9 一样，定位成功后继续播放，不再要求用户点播放键。
+        let applySeek = { [weak self] in
+            guard let self else { return }
+            self.player.time = self.vlcTime(target)
+            self.currentTime = target
+            self.lastPosition = self.duration > 0 ? min(max(target / self.duration, 0), 1) : 0
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: applySeek)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            guard let self else { return }
+            self.player.time = self.vlcTime(target)
+            self.currentTime = target
+            self.lastPosition = self.duration > 0 ? min(max(target / self.duration, 0), 1) : 0
+            if !self.stopping, self.player.isPlaying {
+                self.isPlaying = true
+            }
+            self.isBuffering = false
+        }
     }
 
     func setRate(_ value: Float) {
         rate = value
         UserDefaults.standard.set(Double(value), forKey: Self.rateKey)
-        guard let player else { return }
-        if player.timeControlStatus != .paused {
+        if player.isPlaying {
             player.rate = value
         }
     }
 
+    func setBoost(_ active: Bool) {
+        guard isLoaded else { return }
+        player.rate = active ? 2 : rate
+    }
+
     func toggleMute() {
         isMuted.toggle()
-        player?.isMuted = isMuted
+        player.audio?.isMuted = isMuted
         Haptics.selection()
         scheduleHide()
     }
@@ -256,7 +427,7 @@ final class VideoPlayerModel: ObservableObject {
         hideTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 3_000_000_000)
             guard !Task.isCancelled else { return }
-            await MainActor.run {
+            await MainActor.run { [weak self] in
                 guard let self, self.isPlaying, !self.showPlaybackSheet, !self.showPlaylist else { return }
                 withAnimation(.easeOut(duration: 0.2)) { self.showControls = false }
             }
@@ -268,126 +439,167 @@ final class VideoPlayerModel: ObservableObject {
         hideTask = nil
     }
 
-    // MARK: KVO 与通知
+    // MARK: VLC 状态
 
-    private func observe(_ player: AVPlayer, id: UUID) {
-        if let current = player.currentItem {
-            duration = max(duration, seconds(current.duration))
-
-            itemStatus = current.observe(\.status, options: [.new, .initial]) { [weak self] item, _ in
-                Task { @MainActor in
-                    guard let self, self.loadID == id else { return }
-                    switch item.status {
-                    case .readyToPlay:
-                        self.duration = max(self.duration, seconds(item.duration))
-                        self.isBuffering = false
-                        // 等播放器真正出第一帧再把缩略图换掉，避免闪黑
-                        self.readyTask?.cancel()
-                        self.readyTask = Task { [weak self] in
-                            try? await Task.sleep(nanoseconds: 120_000_000)
-                            guard !Task.isCancelled, let self, self.loadID == id, !self.failed else { return }
-                            self.isReady = true
-                        }
-                    case .failed:
-                        self.failed = true
-                        self.isDecrypting = false
-                        self.isBuffering = false
-                    default:
-                        break
-                    }
-                }
+    func handleStateChanged() {
+        guard isLoaded else { return }
+        switch player.state {
+        case .opening, .buffering:
+            isBuffering = true
+        case .playing:
+            failed = false
+            isBuffering = false
+            isPlaying = true
+            ignoreStopUntil = nil
+            watchdog?.cancel()
+            watchdog = nil
+            applyPlaybackPreferences()
+            if !isReady { markReadySoon() }
+            scheduleHide()
+        case .paused:
+            isPlaying = false
+            isBuffering = false
+            cancelHide()
+            withAnimation(.easeOut(duration: 0.18)) { showControls = true }
+        case .stopped, .ended:
+            isPlaying = false
+            isBuffering = false
+            guard !stopping else { return }
+            if let until = ignoreStopUntil, Date() < until { return }
+            if player.state == .ended
+                || lastPosition >= 0.97
+                || player.position >= 0.97
+                || (duration > 0 && currentTime >= duration - 1) {
+                finish()
             }
+        case .error:
+            failed = true
+            isBuffering = false
+            isPlaying = false
+            watchdog?.cancel()
+            watchdog = nil
+            PlaybackAudio.deactivate()
+        default:
+            break
+        }
+    }
 
-            keepUpStatus = current.observe(\.isPlaybackLikelyToKeepUp, options: [.new]) { [weak self] item, _ in
-                Task { @MainActor in
-                    guard let self, self.loadID == id else { return }
-                    self.isBuffering = !item.isPlaybackLikelyToKeepUp && self.isPlaying
-                }
+    func handleTimeChanged() {
+        guard isLoaded else { return }
+        if let lock = timeLockUntil {
+            if Date() < lock { return }
+            timeLockUntil = nil
+        }
+        let time = Double(player.time.intValue) / 1000
+        if time.isFinite, time >= 0 {
+            currentTime = time
+        }
+    }
+
+    private func markReadySoon() {
+        guard !isReady else { return }
+        readyTask?.cancel()
+        readyTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            guard !Task.isCancelled else { return }
+            await MainActor.run { [weak self] in
+                guard let self, self.isLoaded, !self.failed else { return }
+                self.isReady = true
+            }
+        }
+    }
+
+    private func finish() {
+        guard !stopping, !reachedEnd else { return }
+        reachedEnd = true
+        isPlaying = false
+        isBuffering = false
+        currentTime = duration
+        PlaybackAudio.deactivate()
+        cancelHide()
+        switch loopMode {
+        case .one:
+            DispatchQueue.main.async { [weak self] in self?.replay() }
+        case .all:
+            if let onAdvance {
+                onAdvance()
+            } else {
+                withAnimation(.easeOut(duration: 0.18)) { showControls = true }
+            }
+        case .off:
+            withAnimation(.easeOut(duration: 0.18)) { showControls = true }
+        }
+    }
+
+    // MARK: 定时刷新
+
+    private func startTimer() {
+        timer?.invalidate()
+        let next = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
+            self?.tick()
+        }
+        RunLoop.main.add(next, forMode: .common)
+        timer = next
+    }
+
+    private func tick() {
+        guard isLoaded else { return }
+        let locked = timeLockUntil.map { Date() < $0 } ?? false
+        if !locked {
+            timeLockUntil = nil
+            let time = Double(player.time.intValue) / 1000
+            if time.isFinite, time >= 0 {
+                currentTime = time
             }
         }
 
-        timeControlStatus = player.observe(\.timeControlStatus, options: [.new]) { [weak self] observed, _ in
-            Task { @MainActor in
-                guard let self, self.loadID == id else { return }
-                switch observed.timeControlStatus {
-                case .playing:
-                    self.isPlaying = true
-                    self.isBuffering = false
-                    PlaybackAudio.activate()
-                    self.scheduleHide()
-                case .waitingToPlayAtSpecifiedRate:
-                    self.isPlaying = true
-                    self.isBuffering = true
-                    PlaybackAudio.activate()
-                    self.cancelHide()
-                case .paused:
-                    self.isPlaying = false
-                    self.isBuffering = false
-                    PlaybackAudio.deactivate()
-                    self.cancelHide()
-                    withAnimation(.easeOut(duration: 0.18)) { self.showControls = true }
-                @unknown default:
-                    break
-                }
-            }
+        let length = Double(player.media?.length.intValue ?? 0) / 1000
+        if length.isFinite, length > 0 {
+            duration = length
         }
+        if fillMode == .fill { applyFillMode() }
 
-        timeObserver = player.addPeriodicTimeObserver(
-            forInterval: CMTime(seconds: 0.25, preferredTimescale: 600),
-            queue: .main
-        ) { [weak self] time in
-            Task { @MainActor in
-                guard let self, self.loadID == id else { return }
-                let secondsValue = seconds(time)
-                if secondsValue.isFinite {
-                    self.currentTime = secondsValue
-                }
-                if self.duration <= 0, let d = player.currentItem?.duration {
-                    self.duration = max(0, seconds(d))
-                }
-            }
+        isPlaying = player.isPlaying
+        lastPosition = Double(player.position)
+        if player.isPlaying {
+            if isBuffering { isBuffering = false }
+            watchdog?.cancel()
+            watchdog = nil
+        } else if wasPlaying, lastPosition >= 0.97 || (duration > 0 && currentTime >= duration - 1) {
+            finish()
         }
+        wasPlaying = player.isPlaying
+    }
 
-        endObserver = NotificationCenter.default.addObserver(
-            forName: .AVPlayerItemDidPlayToEndTime,
-            object: player.currentItem,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in
-                guard let self, self.loadID == id else { return }
-                self.reachedEnd = true
-                self.currentTime = self.duration
-                self.isPlaying = false
-                self.isBuffering = false
-                PlaybackAudio.deactivate()
-                self.cancelHide()
-                switch self.loopMode {
-                case .one:
-                    self.play()
-                case .all:
-                    self.onAdvance?()
-                case .off:
-                    withAnimation(.easeOut(duration: 0.2)) { self.showControls = true }
-                }
-            }
+    private func armWatchdog() {
+        watchdog?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.isLoaded, !self.isPlaying, !self.failed else { return }
+            self.failed = true
+            self.isBuffering = false
+            self.player.stop()
         }
+        watchdog = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 12, execute: work)
+    }
 
+    // MARK: 音频通道
+
+    private func registerAudioObservers() {
         interruptObserver = NotificationCenter.default.addObserver(
             forName: AVAudioSession.interruptionNotification,
             object: nil,
             queue: .main
         ) { [weak self] note in
-            guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+            guard let self,
+                  let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
                   let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
-            Task { @MainActor in
-                guard let self else { return }
-                if type == .began {
-                    self.resumeAfterInterruption = self.isPlaying
-                    self.pause()
-                } else if type == .ended, self.resumeAfterInterruption {
-                    self.resumeAfterInterruption = false
-                    self.play()
-                }
+            if type == .began {
+                self.resumeAfterInterruption = self.isPlaying
+                self.pause()
+            } else if type == .ended, self.resumeAfterInterruption {
+                self.resumeAfterInterruption = false
+                self.play()
             }
         }
 
@@ -396,47 +608,99 @@ final class VideoPlayerModel: ObservableObject {
             object: nil,
             queue: .main
         ) { [weak self] note in
-            guard let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+            guard let self,
+                  let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
                   let reason = AVAudioSession.RouteChangeReason(rawValue: raw),
                   reason == .oldDeviceUnavailable else { return }
-            Task { @MainActor in self?.pause() }
+            self.pause()
         }
     }
 
-    func stop(removeFile: Bool = true) {
-        loadID = UUID()
-        cancelHide()
-        readyTask?.cancel()
-        readyTask = nil
-        itemStatus?.invalidate()
-        itemStatus = nil
-        keepUpStatus?.invalidate()
-        keepUpStatus = nil
-        timeControlStatus?.invalidate()
-        timeControlStatus = nil
-        if let token = timeObserver, let player {
-            player.removeTimeObserver(token)
+    // MARK: 画面
+
+    var liveTime: Double {
+        if dragging { return dragValue }
+        if isPlaying {
+            let time = Double(player.time.intValue) / 1000
+            if time.isFinite, time >= 0 { return time }
         }
-        timeObserver = nil
-        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
-        endObserver = nil
-        if let interruptObserver { NotificationCenter.default.removeObserver(interruptObserver) }
-        interruptObserver = nil
-        if let routeObserver { NotificationCenter.default.removeObserver(routeObserver) }
-        routeObserver = nil
-        player?.pause()
-        player = nil
-        PlaybackAudio.deactivate()
-        if removeFile {
-            try? FileManager.default.removeItem(
-                at: Vault.playbackDir.appendingPathComponent("\(item.id).mov"))
+        return currentTime
+    }
+
+    private func applyFillMode() {
+        guard let view = drawableView,
+              player.videoSize.width > 0,
+              player.videoSize.height > 0 else {
+            player.scaleFactor = 0
+            return
+        }
+        if fillMode == .fit {
+            player.scaleFactor = 0
+            return
+        }
+        let screenScale = view.window?.screen.scale ?? UIScreen.main.scale
+        let widthScale = (view.bounds.width * screenScale) / player.videoSize.width
+        let heightScale = (view.bounds.height * screenScale) / player.videoSize.height
+        player.scaleFactor = Float(max(widthScale, heightScale))
+    }
+
+    private func applyPlaybackPreferences() {
+        player.rate = rate
+        player.audio?.volume = 100
+        player.audio?.isMuted = isMuted
+    }
+
+    private func vlcTime(_ seconds: Double) -> VLCTime {
+        let milliseconds = max(0, min(Double(Int32.max), seconds * 1000))
+        return VLCTime(int: Int32(milliseconds))
+    }
+}
+
+/// VLCKit 的 delegate 回调不保证在主线程，统一转回主线程再改 UI 状态。
+final class VLCDelegateProxy: NSObject, VLCMediaPlayerDelegate {
+    weak var model: VideoPlayerModel?
+
+    func mediaPlayerStateChanged(_ aNotification: Notification) {
+        DispatchQueue.main.async { [weak self] in
+            self?.model?.handleStateChanged()
+        }
+    }
+
+    func mediaPlayerTimeChanged(_ aNotification: Notification) {
+        DispatchQueue.main.async { [weak self] in
+            self?.model?.handleTimeChanged()
         }
     }
 }
 
-private func seconds(_ time: CMTime) -> Double {
-    let value = CMTimeGetSeconds(time)
-    return value.isFinite ? value : 0
+// MARK: - VLC 画面
+
+struct VLCVideoSurface: UIViewRepresentable {
+    let model: VideoPlayerModel
+
+    func makeCoordinator() -> Coordinator { Coordinator(model: model) }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.backgroundColor = .black
+        view.clipsToBounds = true
+        view.isUserInteractionEnabled = false
+        model.attach(view)
+        return view
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        // drawable 只在 makeUIView 里挂一次，重复赋值会让 VLC 重建视频输出层。
+    }
+
+    static func dismantleUIView(_ uiView: UIView, coordinator: Coordinator) {
+        coordinator.model.detach(uiView)
+    }
+
+    final class Coordinator {
+        let model: VideoPlayerModel
+        init(model: VideoPlayerModel) { self.model = model }
+    }
 }
 
 // MARK: - AVPlayerLayer
@@ -523,15 +787,15 @@ struct VideoPlayerView: View {
 
             if model.failed {
                 failureView
-            } else if let player = model.player {
-                VideoSurface(player: player, fill: model.fillMode)
+            } else if model.isLoaded {
+                VLCVideoSurface(model: model)
                     .ignoresSafeArea()
                     .allowsHitTesting(false)
             } else {
                 decryptingView
             }
 
-            if !locked, model.player != nil {
+            if !locked, model.isLoaded {
                 gestureLayer
             }
 
@@ -539,13 +803,13 @@ struct VideoPlayerView: View {
                 chrome
             }
 
-            if !locked, model.isBuffering, model.player != nil {
+            if !locked, model.isBuffering, model.isLoaded {
                 ProgressView()
                     .tint(.white)
                     .scaleEffect(1.1)
             }
 
-            if !locked, !model.isPlaying, model.player != nil, model.showControls {
+            if !locked, !model.isPlaying, model.isLoaded, model.showControls {
                 Button {
                     model.play()
                 } label: {
@@ -657,7 +921,7 @@ struct VideoPlayerView: View {
 
             Spacer(minLength: 0)
 
-            if model.player != nil {
+            if model.isLoaded {
                 bottomBar
                     .padding(.horizontal, 22)
                     .padding(.bottom, 18)
@@ -914,19 +1178,19 @@ struct VideoPlayerView: View {
     }
 
     private func startBoost() {
-        guard !boosting, model.isPlaying, model.player != nil else { return }
+        guard !boosting, model.isPlaying, model.isLoaded else { return }
         boosting = true
         Haptics.bump()
         model.cancelHide()
         withAnimation(.easeOut(duration: 0.15)) { model.showControls = false }
-        model.player?.rate = 2
+        model.setBoost(true)
     }
 
     private func endBoost() {
         guard boosting else { return }
         boosting = false
-        if model.isPlaying, let player = model.player {
-            player.rate = model.rate
+        if model.isPlaying {
+            model.setBoost(false)
         }
         model.scheduleHide()
     }
@@ -1016,12 +1280,7 @@ struct VideoProgressBar: View {
     }
 
     private var displayTime: Double {
-        if model.dragging { return model.dragValue }
-        if model.isPlaying, let player = model.player {
-            let value = CMTimeGetSeconds(player.currentTime())
-            if value.isFinite { return value }
-        }
-        return model.currentTime
+        model.liveTime
     }
 }
 
@@ -1030,6 +1289,7 @@ struct VideoProgressBar: View {
 struct VideoPlaybackSheet: View {
     @ObservedObject var model: VideoPlayerModel
     @Environment(\.dismiss) private var dismiss
+    @State private var showAirPlayTip = false
 
     private let rates: [Float] = [0.5, 1.0, 1.5, 2.0]
 
@@ -1111,21 +1371,25 @@ struct VideoPlaybackSheet: View {
                 .padding(.horizontal, 22)
                 .padding(.top, 20)
 
-            ZStack {
+            Button {
+                showAirPlayTip = true
+            } label: {
                 HStack {
                     Text("隔空播放")
                         .font(.system(size: 15))
                         .foregroundColor(.white.opacity(0.85))
                     Spacer()
+                    Image(systemName: "airplayvideo")
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundColor(.white.opacity(0.75))
                 }
                 .padding(.horizontal, 14)
                 .frame(maxWidth: .infinity)
                 .frame(height: 52)
                 .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.08)))
-
-                AirPlayRow()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             .padding(.horizontal, 22)
             .padding(.top, 8)
 
@@ -1134,6 +1398,11 @@ struct VideoPlaybackSheet: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(white: 0.12).ignoresSafeArea())
         .preferredColorScheme(.dark)
+        .alert("隔空播放", isPresented: $showAirPlayTip) {
+            Button("好", role: .cancel) { }
+        } message: {
+            Text("VLC 播放引擎不支持 App 内 AirPlay 投屏。请从控制中心打开「屏幕镜像」，把整块屏幕投到电视或 Apple TV。")
+        }
     }
 }
 

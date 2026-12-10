@@ -3,4 +3,8 @@ build/
 Payload/
 *.ipa
 FirstApp.xcodeproj
+PrivateAlbum.xcodeproj
+PrivateAlbum.xcworkspace
+Pods/
+Podfile.lock
 Sources/Info.plist

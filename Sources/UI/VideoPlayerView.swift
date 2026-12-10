@@ -485,7 +485,7 @@ final class VideoPlayerModel: NSObject, ObservableObject {
     }
 
     func handleTimeChanged() {
-        guard isLoaded else { return }
+        guard isLoaded, !reachedEnd else { return }
         if let lock = timeLockUntil {
             if Date() < lock { return }
             timeLockUntil = nil
@@ -545,7 +545,7 @@ final class VideoPlayerModel: NSObject, ObservableObject {
     private func tick() {
         guard isLoaded else { return }
         let locked = timeLockUntil.map { Date() < $0 } ?? false
-        if !locked {
+        if !locked, !reachedEnd {
             timeLockUntil = nil
             let time = Double(player.time.intValue) / 1000
             if time.isFinite, time >= 0 {

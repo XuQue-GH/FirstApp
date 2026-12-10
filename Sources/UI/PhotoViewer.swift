@@ -51,25 +51,32 @@ struct PhotoViewer: View {
                 ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
                     Group {
                         if item.kind == "video" {
-                            VideoPlayerView(
-                                vault: vault, item: item, allItems: items, index: idx,
-                                locked: $locked,
-                                onClose: { closeViewer() },
-                                onReady: {
-                                    if item.id == items[startIndex].id { onReady?() }
-                                },
-                                onSelect: { newIndex in
-                                    guard items.indices.contains(newIndex) else { return }
-                                    withAnimation(.easeInOut(duration: 0.2)) { index = newIndex }
-                                },
-                                onExport: { exportCurrent() },
-                                onDelete: { showDeleteConfirm = true },
-                                onAdvance: {
-                                    guard items.count > 1 else { return }
-                                    let next = (idx + 1) % items.count
-                                    withAnimation(.easeInOut(duration: 0.2)) { index = next }
-                                }
-                            )
+                            // 只实例化当前页和左右相邻页，远处的视频页保持纯黑，
+                            // 避免 TabView 一次创建几十个 VLC 播放器。
+                            if abs(idx - index) <= 1 {
+                                VideoPlayerView(
+                                    vault: vault, item: item, allItems: items, index: idx,
+                                    isActive: idx == index,
+                                    locked: $locked,
+                                    onClose: { closeViewer() },
+                                    onReady: {
+                                        if item.id == items[startIndex].id { onReady?() }
+                                    },
+                                    onSelect: { newIndex in
+                                        guard items.indices.contains(newIndex) else { return }
+                                        withAnimation(.easeInOut(duration: 0.2)) { index = newIndex }
+                                    },
+                                    onExport: { exportCurrent() },
+                                    onDelete: { showDeleteConfirm = true },
+                                    onAdvance: {
+                                        guard items.count > 1 else { return }
+                                        let next = (idx + 1) % items.count
+                                        withAnimation(.easeInOut(duration: 0.2)) { index = next }
+                                    }
+                                )
+                            } else {
+                                Color.black
+                            }
                         } else {
                             PhotoPage(vault: vault, item: item, onLoad: {
                                 if item.id == items[startIndex].id { onReady?() }

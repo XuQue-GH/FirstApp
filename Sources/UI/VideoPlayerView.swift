@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 import AVKit
 import AVFoundation
+import QuartzCore
 import MobileVLCKit
 
 // MARK: - 循环与画面模式
@@ -34,13 +35,15 @@ final class VideoPlayerModel: NSObject, ObservableObject {
 
     @Published private(set) var isLoaded = false
     @Published private(set) var duration: Double = 0
-    @Published private(set) var currentTime: Double = 0
+    private(set) var currentTime: Double = 0
     @Published private(set) var isPlaying = false
     @Published private(set) var isReady = false
     @Published private(set) var isDecrypting = true
     @Published private(set) var failed = false
     @Published private(set) var isBuffering = false
     @Published private(set) var reachedEnd = false
+    /// 用户主动定位后让暂停中的进度条重画一次；播放中的常规刷新不碰它。
+    @Published private(set) var seekRevision = 0
 
     @Published var rate: Float = 1
     @Published var isMuted = false {
@@ -72,6 +75,10 @@ final class VideoPlayerModel: NSObject, ObservableObject {
     private var timer: Timer?
     private var timeLockUntil: Date?
     private var lastPosition: Double = 0
+    private var lastTimeValue: Double = 0
+    private var lastTimeUpdateAt: CFTimeInterval = CACurrentMediaTime()
+    private var liveRate: Float = 1
+    private var appliedScaleFactor: Float = -1
     private var wasPlaying = false
     private var hideTask: Task<Void, Never>?
     private var readyTask: Task<Void, Never>?
@@ -123,7 +130,7 @@ final class VideoPlayerModel: NSObject, ObservableObject {
         isReady = false
         isBuffering = true
         reachedEnd = false
-        currentTime = 0
+        setCurrentTime(0)
         duration = max(0, item.duration ?? 0)
 
         let url = await Task.detached(priority: .userInitiated) { [vault, item] () -> URL? in
@@ -177,6 +184,7 @@ final class VideoPlayerModel: NSObject, ObservableObject {
     }
 
     func stop(removeFile: Bool = true) {
+        let wasLoaded = isLoaded
         loadID = UUID()
         pendingStart = false
         started = false
@@ -185,16 +193,17 @@ final class VideoPlayerModel: NSObject, ObservableObject {
         readyTask = nil
         watchdog?.cancel()
         watchdog = nil
-        timer?.invalidate()
-        timer = nil
+        stopTimer()
         stopping = true
         player.stop()
         player.drawable = nil
         drawableView = nil
-        PlaybackAudio.deactivate()
+        if wasLoaded { PlaybackAudio.deactivate() }
         isLoaded = false
         isPlaying = false
         isBuffering = false
+        appliedScaleFactor = -1
+        setCurrentTime(0)
         if removeFile, let url {
             try? FileManager.default.removeItem(at: url)
         }
@@ -206,6 +215,9 @@ final class VideoPlayerModel: NSObject, ObservableObject {
         pendingStart = false
         stopping = false
         ignoreStopUntil = Date().addingTimeInterval(1.2)
+        lastTimeValue = currentTime
+        lastTimeUpdateAt = CACurrentMediaTime()
+        liveRate = rate
         applyPlaybackPreferences()
         PlaybackAudio.activate()
         player.play()
@@ -235,20 +247,27 @@ final class VideoPlayerModel: NSObject, ObservableObject {
             replay()
             return
         }
+        lastTimeValue = currentTime
+        lastTimeUpdateAt = CACurrentMediaTime()
+        liveRate = rate
         PlaybackAudio.activate()
         player.play()
         player.rate = rate
         isPlaying = true
         isBuffering = true
+        if timer == nil { startTimer() }
         withAnimation(.easeOut(duration: 0.18)) { showControls = true }
         scheduleHide()
     }
 
     func pause() {
         guard isLoaded else { return }
+        let snapshot = liveTime
         player.pause()
+        setCurrentTime(snapshot)
         isPlaying = false
         isBuffering = false
+        stopTimer()
         PlaybackAudio.deactivate()
         cancelHide()
         withAnimation(.easeOut(duration: 0.18)) { showControls = true }
@@ -263,12 +282,13 @@ final class VideoPlayerModel: NSObject, ObservableObject {
 
         failed = false
         reachedEnd = false
-        currentTime = 0
+        setCurrentTime(0)
         lastPosition = 0
         wasPlaying = false
         isPlaying = true
         isBuffering = true
         ignoreStopUntil = Date().addingTimeInterval(1.2)
+        liveRate = rate
         player.rate = rate
         applyFillMode()
         PlaybackAudio.activate()
@@ -279,7 +299,7 @@ final class VideoPlayerModel: NSObject, ObservableObject {
 
     func skip(_ seconds: Double) {
         guard duration > 0 else { return }
-        seek(to: currentTime + seconds)
+        seek(to: liveTime + seconds)
         withAnimation(.easeOut(duration: 0.18)) { showControls = true }
         scheduleHide()
     }
@@ -287,12 +307,13 @@ final class VideoPlayerModel: NSObject, ObservableObject {
     func seek(to seconds: Double) {
         guard isLoaded, duration > 0 else { return }
         let target = min(max(0, seconds), duration)
+        seekRevision += 1
         if reachedEnd {
             seekFromEnded(to: target)
             return
         }
         player.time = vlcTime(target)
-        currentTime = target
+        setCurrentTime(target)
         if target < duration - 0.2 { reachedEnd = false }
     }
 
@@ -306,10 +327,11 @@ final class VideoPlayerModel: NSObject, ObservableObject {
         failed = false
         reachedEnd = false
         isBuffering = true
-        currentTime = target
+        setCurrentTime(target)
         lastPosition = duration > 0 ? min(max(target / duration, 0), 1) : 0
         isPlaying = true
         ignoreStopUntil = Date().addingTimeInterval(1.2)
+        liveRate = rate
         player.rate = rate
         applyFillMode()
         PlaybackAudio.activate()
@@ -322,14 +344,14 @@ final class VideoPlayerModel: NSObject, ObservableObject {
         let applySeek = { [weak self] in
             guard let self else { return }
             self.player.time = self.vlcTime(target)
-            self.currentTime = target
+            self.setCurrentTime(target)
             self.lastPosition = self.duration > 0 ? min(max(target / self.duration, 0), 1) : 0
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: applySeek)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
             guard let self else { return }
             self.player.time = self.vlcTime(target)
-            self.currentTime = target
+            self.setCurrentTime(target)
             self.lastPosition = self.duration > 0 ? min(max(target / self.duration, 0), 1) : 0
             if !self.stopping, self.player.isPlaying {
                 self.isPlaying = true
@@ -339,7 +361,10 @@ final class VideoPlayerModel: NSObject, ObservableObject {
     }
 
     func setRate(_ value: Float) {
+        let snapshot = liveTime
+        setCurrentTime(snapshot)
         rate = value
+        liveRate = value
         UserDefaults.standard.set(Double(value), forKey: Self.rateKey)
         if player.isPlaying {
             player.rate = value
@@ -348,6 +373,9 @@ final class VideoPlayerModel: NSObject, ObservableObject {
 
     func setBoost(_ active: Bool) {
         guard isLoaded else { return }
+        let snapshot = liveTime
+        setCurrentTime(snapshot)
+        liveRate = active ? 2 : rate
         player.rate = active ? 2 : rate
     }
 
@@ -379,8 +407,8 @@ final class VideoPlayerModel: NSObject, ObservableObject {
     func beginScrub() {
         guard duration > 0 else { return }
         dragging = true
-        scrubStart = currentTime
-        dragValue = currentTime
+        scrubStart = liveTime
+        dragValue = liveTime
         scrubRate = 1
         cancelHide()
     }
@@ -454,11 +482,13 @@ final class VideoPlayerModel: NSObject, ObservableObject {
             watchdog?.cancel()
             watchdog = nil
             applyPlaybackPreferences()
+            if timer == nil { startTimer() }
             if !isReady { markReadySoon() }
             scheduleHide()
         case .paused:
             isPlaying = false
             isBuffering = false
+            stopTimer()
             cancelHide()
             withAnimation(.easeOut(duration: 0.18)) { showControls = true }
         case .stopped, .ended:
@@ -476,6 +506,7 @@ final class VideoPlayerModel: NSObject, ObservableObject {
             failed = true
             isBuffering = false
             isPlaying = false
+            stopTimer()
             watchdog?.cancel()
             watchdog = nil
             PlaybackAudio.deactivate()
@@ -485,14 +516,14 @@ final class VideoPlayerModel: NSObject, ObservableObject {
     }
 
     func handleTimeChanged() {
-        guard isLoaded, !reachedEnd else { return }
+        guard isLoaded, player.isPlaying, !reachedEnd else { return }
         if let lock = timeLockUntil {
             if Date() < lock { return }
             timeLockUntil = nil
         }
         let time = Double(player.time.intValue) / 1000
         if time.isFinite, time >= 0 {
-            currentTime = time
+            setCurrentTime(time)
         }
     }
 
@@ -514,7 +545,8 @@ final class VideoPlayerModel: NSObject, ObservableObject {
         reachedEnd = true
         isPlaying = false
         isBuffering = false
-        currentTime = duration
+        setCurrentTime(duration)
+        stopTimer()
         PlaybackAudio.deactivate()
         cancelHide()
         switch loopMode {
@@ -542,26 +574,32 @@ final class VideoPlayerModel: NSObject, ObservableObject {
         timer = next
     }
 
+    private func stopTimer() {
+        timer?.invalidate()
+        timer = nil
+    }
+
     private func tick() {
         guard isLoaded else { return }
         let locked = timeLockUntil.map { Date() < $0 } ?? false
-        if !locked, !reachedEnd {
+        if !locked, !reachedEnd, player.isPlaying {
             timeLockUntil = nil
             let time = Double(player.time.intValue) / 1000
             if time.isFinite, time >= 0 {
-                currentTime = time
+                setCurrentTime(time)
             }
         }
 
         let length = Double(player.media?.length.intValue ?? 0) / 1000
-        if length.isFinite, length > 0 {
+        if length.isFinite, length > 0, abs(duration - length) > 0.05 {
             duration = length
         }
         if fillMode == .fill { applyFillMode() }
 
-        isPlaying = player.isPlaying
-        lastPosition = Double(player.position)
-        if player.isPlaying {
+        let playing = player.isPlaying
+        if isPlaying != playing { isPlaying = playing }
+        lastPosition = duration > 0 ? min(max(currentTime / duration, 0), 1) : 0
+        if playing {
             if isBuffering { isBuffering = false }
             watchdog?.cancel()
             watchdog = nil
@@ -569,7 +607,7 @@ final class VideoPlayerModel: NSObject, ObservableObject {
                   lastPosition >= 0.97 || (duration > 0 && currentTime >= duration - 1) {
             finish()
         }
-        wasPlaying = player.isPlaying
+        wasPlaying = playing
     }
 
     private func armWatchdog() {
@@ -621,32 +659,48 @@ final class VideoPlayerModel: NSObject, ObservableObject {
 
     var liveTime: Double {
         if dragging { return dragValue }
-        if isPlaying {
-            let time = Double(player.time.intValue) / 1000
-            if time.isFinite, time >= 0 { return time }
+        guard isPlaying else { return currentTime }
+        let elapsed = max(0, CACurrentMediaTime() - lastTimeUpdateAt)
+        let value = lastTimeValue + elapsed * Double(max(0, liveRate))
+        if duration > 0 {
+            return min(max(0, value), duration)
         }
-        return currentTime
+        return max(0, value)
+    }
+
+    private func setCurrentTime(_ value: Double, at now: CFTimeInterval = CACurrentMediaTime()) {
+        let clamped = value.isFinite ? max(0, value) : 0
+        currentTime = clamped
+        lastTimeValue = clamped
+        lastTimeUpdateAt = now
     }
 
     private func applyFillMode() {
         guard let view = drawableView,
               player.videoSize.width > 0,
               player.videoSize.height > 0 else {
-            player.scaleFactor = 0
+            applyScaleFactor(0)
             return
         }
         if fillMode == .fit {
-            player.scaleFactor = 0
+            applyScaleFactor(0)
             return
         }
         let screenScale = view.window?.screen.scale ?? UIScreen.main.scale
         let widthScale = (view.bounds.width * screenScale) / player.videoSize.width
         let heightScale = (view.bounds.height * screenScale) / player.videoSize.height
-        player.scaleFactor = Float(max(widthScale, heightScale))
+        applyScaleFactor(Float(max(widthScale, heightScale)))
+    }
+
+    private func applyScaleFactor(_ value: Float) {
+        guard abs(appliedScaleFactor - value) > 0.01 else { return }
+        appliedScaleFactor = value
+        player.scaleFactor = value
     }
 
     private func applyPlaybackPreferences() {
         player.rate = rate
+        liveRate = player.rate > 0 ? player.rate : rate
         player.audio?.volume = 100
         player.audio?.isMuted = isMuted
     }
@@ -741,6 +795,8 @@ struct VideoPlayerView: View {
     let item: VaultItem
     let allItems: [VaultItem]
     let index: Int
+    /// 只有当前页才解密、起播；否则 TabView 预加载的相邻页会一起解码视频。
+    let isActive: Bool
     @Binding var locked: Bool
     let onClose: () -> Void
     let onReady: () -> Void
@@ -764,7 +820,7 @@ struct VideoPlayerView: View {
     @State private var resumeOnActive = false
 
     init(vault: Vault, item: VaultItem, allItems: [VaultItem], index: Int,
-         locked: Binding<Bool>, onClose: @escaping () -> Void,
+         isActive: Bool, locked: Binding<Bool>, onClose: @escaping () -> Void,
          onReady: @escaping () -> Void, onSelect: @escaping (Int) -> Void,
          onExport: @escaping () -> Void, onDelete: @escaping () -> Void,
          onAdvance: @escaping () -> Void) {
@@ -772,6 +828,7 @@ struct VideoPlayerView: View {
         self.item = item
         self.allItems = allItems
         self.index = index
+        self.isActive = isActive
         _locked = locked
         self.onClose = onClose
         self.onReady = onReady
@@ -861,7 +918,13 @@ struct VideoPlayerView: View {
             }
         }
         .offset(y: dragOffset)
-        .task(id: "\(item.id)-\(retryToken)") { await model.load() }
+        .task(id: "\(item.id)-\(retryToken)-\(isActive)") {
+            if isActive {
+                await model.load()
+            } else {
+                model.stop()
+            }
+        }
         .onAppear { model.onAdvance = onAdvance }
         .onChange(of: model.isReady) { ready in
             guard ready, !announcedReady else { return }
@@ -1001,15 +1064,7 @@ struct VideoPlayerView: View {
         VStack(spacing: 10) {
             VideoProgressBar(model: model)
 
-            HStack {
-                Text(timeText(model.dragging ? model.dragValue : model.currentTime))
-                    .font(.system(size: 12, weight: .medium, design: .monospaced))
-                    .foregroundColor(.white.opacity(0.82))
-                Spacer()
-                Text(timeText(model.duration))
-                    .font(.system(size: 12, weight: .medium, design: .monospaced))
-                    .foregroundColor(.white.opacity(0.55))
-            }
+            VideoTimeRow(model: model)
 
             HStack(spacing: 0) {
                 Button { model.skip(-15) } label: {
@@ -1223,17 +1278,37 @@ struct VideoPlayerView: View {
         }
     }
 
-    private func timeText(_ seconds: Double) -> String {
-        guard seconds.isFinite, seconds > 0 else { return "00:00" }
-        let total = Int(seconds.rounded())
-        if total >= 3600 {
-            return String(format: "%02d:%02d:%02d", total / 3600, (total % 3600) / 60, total % 60)
-        }
-        return String(format: "%02d:%02d", total / 60, total % 60)
-    }
 }
 
 // MARK: - 进度条
+
+private func videoTimeText(_ seconds: Double) -> String {
+    guard seconds.isFinite, seconds > 0 else { return "00:00" }
+    let total = Int(seconds.rounded())
+    if total >= 3600 {
+        return String(format: "%02d:%02d:%02d", total / 3600, (total % 3600) / 60, total % 60)
+    }
+    return String(format: "%02d:%02d", total / 60, total % 60)
+}
+
+/// 只让这一行按 4Hz 刷新，避免播放进度把整页播放器都带着重画。
+struct VideoTimeRow: View {
+    @ObservedObject var model: VideoPlayerModel
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+            HStack {
+                Text(videoTimeText(model.liveTime))
+                    .font(.system(size: 12, weight: .medium, design: .monospaced))
+                    .foregroundColor(.white.opacity(0.82))
+                Spacer()
+                Text(videoTimeText(model.duration))
+                    .font(.system(size: 12, weight: .medium, design: .monospaced))
+                    .foregroundColor(.white.opacity(0.55))
+            }
+        }
+    }
+}
 
 struct VideoProgressBar: View {
     @ObservedObject var model: VideoPlayerModel
@@ -1243,7 +1318,7 @@ struct VideoProgressBar: View {
             let width = geo.size.width
             ZStack {
                 TimelineView(.animation(minimumInterval: 1.0 / 30.0,
-                                        paused: !model.isPlaying || model.dragging)) { _ in
+                                        paused: !model.isPlaying && !model.dragging)) { _ in
                     let shown = displayTime
                     let total = max(model.duration, 0.1)
                     let ratio = min(1, max(0, shown / total))
@@ -1262,6 +1337,7 @@ struct VideoProgressBar: View {
                             .animation(.easeOut(duration: 0.12), value: model.dragging)
                     }
                 }
+                .id(model.seekRevision)
 
                 // 手势挂在不随进度重画的透明层上，拖动过程中不会被 TimelineView 刷新打断
                 Color.clear

@@ -25,8 +25,8 @@ enum VideoFillMode: String, CaseIterable, Identifiable {
 /// 一个视频页的全部状态。
 /// 播放内核从 AVPlayer 换成 MobileVLCKit：解密出来的临时文件直接交给 VLC，
 /// 这样 MKV、AVI、RMVB 这类 AVFoundation 解不了的封装也能播放。
-/// 进度用 VLC 的 0.25 秒定时器与 timeChanged 回调更新，
-/// 进度条本身再用 TimelineView 按屏幕刷新率直接读 VLC 的当前时间。
+/// 进度由 VLC 的 0.25 秒定时器与 timeChanged 回调更新到一个非 @Published 的
+/// currentTime；进度条用本地插值 + TimelineView 刷新，不再每帧调用 VLC。
 final class VideoPlayerModel: NSObject, ObservableObject {
     let vault: Vault
     let item: VaultItem
@@ -79,6 +79,7 @@ final class VideoPlayerModel: NSObject, ObservableObject {
     private var lastTimeUpdateAt: CFTimeInterval = CACurrentMediaTime()
     private var liveRate: Float = 1
     private var appliedScaleFactor: Float = -1
+    private var audioActive = false
     private var wasPlaying = false
     private var hideTask: Task<Void, Never>?
     private var readyTask: Task<Void, Never>?
@@ -198,7 +199,7 @@ final class VideoPlayerModel: NSObject, ObservableObject {
         player.stop()
         player.drawable = nil
         drawableView = nil
-        if wasLoaded { PlaybackAudio.deactivate() }
+        if wasLoaded { deactivateAudio() }
         isLoaded = false
         isPlaying = false
         isBuffering = false
@@ -219,7 +220,7 @@ final class VideoPlayerModel: NSObject, ObservableObject {
         lastTimeUpdateAt = CACurrentMediaTime()
         liveRate = rate
         applyPlaybackPreferences()
-        PlaybackAudio.activate()
+        activateAudio()
         player.play()
         started = true
         startTimer()
@@ -250,7 +251,7 @@ final class VideoPlayerModel: NSObject, ObservableObject {
         lastTimeValue = currentTime
         lastTimeUpdateAt = CACurrentMediaTime()
         liveRate = rate
-        PlaybackAudio.activate()
+        activateAudio()
         player.play()
         player.rate = rate
         isPlaying = true
@@ -268,7 +269,7 @@ final class VideoPlayerModel: NSObject, ObservableObject {
         isPlaying = false
         isBuffering = false
         stopTimer()
-        PlaybackAudio.deactivate()
+        deactivateAudio()
         cancelHide()
         withAnimation(.easeOut(duration: 0.18)) { showControls = true }
     }
@@ -291,7 +292,7 @@ final class VideoPlayerModel: NSObject, ObservableObject {
         liveRate = rate
         player.rate = rate
         applyFillMode()
-        PlaybackAudio.activate()
+        activateAudio()
         player.play()
         if timer == nil { startTimer() }
         scheduleHide()
@@ -334,7 +335,7 @@ final class VideoPlayerModel: NSObject, ObservableObject {
         liveRate = rate
         player.rate = rate
         applyFillMode()
-        PlaybackAudio.activate()
+        activateAudio()
         player.play()
         if timer == nil { startTimer() }
         timeLockUntil = Date().addingTimeInterval(1.2)
@@ -509,7 +510,7 @@ final class VideoPlayerModel: NSObject, ObservableObject {
             stopTimer()
             watchdog?.cancel()
             watchdog = nil
-            PlaybackAudio.deactivate()
+            deactivateAudio()
         default:
             break
         }
@@ -547,7 +548,7 @@ final class VideoPlayerModel: NSObject, ObservableObject {
         isBuffering = false
         setCurrentTime(duration)
         stopTimer()
-        PlaybackAudio.deactivate()
+        deactivateAudio()
         cancelHide()
         switch loopMode {
         case .one:
@@ -659,7 +660,7 @@ final class VideoPlayerModel: NSObject, ObservableObject {
 
     var liveTime: Double {
         if dragging { return dragValue }
-        guard isPlaying else { return currentTime }
+        guard isPlaying, !isBuffering else { return currentTime }
         let elapsed = max(0, CACurrentMediaTime() - lastTimeUpdateAt)
         let value = lastTimeValue + elapsed * Double(max(0, liveRate))
         if duration > 0 {
@@ -673,6 +674,18 @@ final class VideoPlayerModel: NSObject, ObservableObject {
         currentTime = clamped
         lastTimeValue = clamped
         lastTimeUpdateAt = now
+    }
+
+    private func activateAudio() {
+        guard !audioActive else { return }
+        audioActive = true
+        PlaybackAudio.activate()
+    }
+
+    private func deactivateAudio() {
+        guard audioActive else { return }
+        audioActive = false
+        PlaybackAudio.deactivate()
     }
 
     private func applyFillMode() {
@@ -1291,12 +1304,12 @@ private func videoTimeText(_ seconds: Double) -> String {
     return String(format: "%02d:%02d", total / 60, total % 60)
 }
 
-/// 只让这一行按 4Hz 刷新，避免播放进度把整页播放器都带着重画。
+/// 只让这一行按 2Hz 刷新，避免播放进度把整页播放器都带着重画。
 struct VideoTimeRow: View {
     @ObservedObject var model: VideoPlayerModel
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+        TimelineView(.periodic(from: .now, by: 0.5)) { _ in
             HStack {
                 Text(videoTimeText(model.liveTime))
                     .font(.system(size: 12, weight: .medium, design: .monospaced))

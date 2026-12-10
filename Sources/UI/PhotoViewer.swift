@@ -77,10 +77,12 @@ struct PhotoViewer: View {
                             } else {
                                 Color.black
                             }
-                        } else {
+                        } else if abs(idx - index) <= 1 {
                             PhotoPage(vault: vault, item: item, onLoad: {
                                 if item.id == items[startIndex].id { onReady?() }
                             })
+                        } else {
+                            Color.black
                         }
                     }
                     .tag(idx)
